@@ -1,0 +1,110 @@
+# 🕯 SUKUNAT — Telegram uchun online horror o'yin (1–4 kishi)
+
+> Ular ko'r. Lekin hammasini eshitadi.
+
+Katta, tumanli hovuz zali. Suv ustida 4 kishi sig'adigan kafel platformalar bor.
+Platformadan platformaga sakrab, **3 ta kalitni** topish va **chiqish eshigiga** yetish kerak.
+Suvga tegsang, ko'r monstrlar tovushni eshitib, shamoldek tez yugurib keladi. Suvdan chiqib
+ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'stlaringni kuzatasan.
+
+## O'yin mexanikasi
+
+| | |
+|---|---|
+| 💧 Suv | Sayoz (tizzagacha), lekin har qadam shovqin. Tushish = katta shovqin |
+| 👹 2 monstr | Ko'r, uyasi o'ng devordagi qora arkada. Faqat tovushga yuguradi |
+| ⬆️ CHIQ | Suvda platforma chetiga borib sakrash tugmasini bossang, tirmashib chiqasan |
+| 🔑 3 kalit | Xaritaning turli qismida. Hammasi topilsa, eshik ochiladi |
+| 🚪 Eshik | Ochilganda katta shovqin chiqaradi va monstrlar chiqish oldiga yig'iladi |
+| 🪨 Tosh | Har kimda 3 ta. Uloqtirsang, monstrlar o'sha joyga yuguradi. Platformalarda tosh uyumlari (+2) bor |
+| ⚠️ Yoriq platforma | Ustida 1.5 soniya tursang cho'kib ketadi (va shovqin chiqaradi). 9 soniyadan keyin qaytadi |
+| 🤫 Jim yurish | Joystikni oz sursang jim yurasan. Yugursang, yaqindagi monstr eshitadi |
+| 😈 Qiyinlashish | Har kalit topilgan sari monstrlar uyg'onib, hovuzni aylana boshlaydi |
+| ❤️ Yurak urishi | Monstr yaqinlashsa ekran qizaradi, yurak urishi eshitiladi, telefon titraydi |
+| 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
+
+## Fayllar
+
+Hamma fayl bitta papkada (telefondan GitHub'ga bir martada yuklash oson bo'lishi uchun):
+
+| Fayl | Vazifasi |
+|---|---|
+| `package.json` | `npm start` (hech qanday kutubxona o'rnatilmaydi) |
+| `server.js`, `ws.js`, `bot.js` | Server: sahifa + WebSocket xonalar + Telegram bot (Node 18+) |
+| `index.html`, `style.css`, `main.js` | Menyu, lobbi, Telegram integratsiyasi |
+| `game.js`, `models.js`, `textures.js` | 3D sahna (Three.js), o'yinchi, monstr, effektlar |
+| `audio.js`, `input.js`, `net.js`, `config.js` | Ovozlar, boshqaruv, aloqa, server manzili |
+| `world.js`, `room.js` | Server ham, brauzer ham ishlatadi: xarita, sozlamalar, monstrlar AI |
+
+## 1. Kompyuterda sinab ko'rish
+
+```bash
+cd sukunat
+npm start
+```
+
+Brauzerda `http://localhost:3000` oching. Ikkita tab ochib, birida **xona yarating**, ikkinchisida
+kod bilan kiring. Shunda online o'yinni sinab ko'rasiz.
+
+## 2. Render'ga joylash (bepul)
+
+1. GitHub'da yangi repo oching (masalan `sukunat`) va shu papkadagi **hamma fayllarni** yuklang
+   (Add file → Upload files → hammasini belgilang → Commit changes).
+2. [render.com](https://render.com) → **New → Web Service** → repo'ni tanlang:
+   - **Runtime:** Node
+   - **Build Command:** `npm install` (hech narsa o'rnatmaydi, bo'sh qolsa ham bo'ladi)
+   - **Start Command:** `npm start`
+   - **Instance Type:** Free
+3. **Deploy**. Bir necha daqiqada `https://sukunat-xxxx.onrender.com` manzili chiqadi.
+   Brauzerda ochib tekshiring.
+
+## 3. Telegram bot
+
+1. [@BotFather](https://t.me/BotFather) → `/newbot` → nom va username bering → **token** oling.
+   > Turbo Poyga botini ishlatmang: bitta botda faqat bitta webhook bo'ladi. Yangi bot oching.
+2. Render → servis → **Environment** → `BOT_TOKEN` = token → **Save** (o'zi qayta ishga tushadi).
+3. Tayyor. Server o'zi webhook'ni ulaydi, chatdagi menyu tugmasini **"O'ynash"** qiladi va
+   `/start` ga javob beradi. Botga kirib `/start` bosing.
+4. *(Ixtiyoriy, tavsiya etiladi)* BotFather → `/newapp` → botingizni tanlang → URL sifatida Render
+   manzilini bering → qisqa nom bering (masalan `play`). Keyin Render'ga `APP_NAME=play` qo'shing.
+   Shunda "Do'stlarni chaqirish" havolasi `t.me/BOTINGIZ/play?startapp=KOD` bo'ladi va do'stingiz
+   bosishi bilan to'g'ri xonaga kiradi.
+
+| Environment | Nima uchun |
+|---|---|
+| `BOT_TOKEN` | Bot tokeni (bo'lmasa bot o'chiq, o'yin baribir ishlaydi) |
+| `APP_NAME` | BotFather `/newapp` qisqa nomi (ixtiyoriy) |
+| `PUBLIC_URL` | Render'da kerak emas (avtomatik). Boshqa hostingda: `https://sizning-domen` |
+
+**Render bepul rejimi:** 15 daqiqa hech kim kirmasa server uxlab qoladi va birinchi ochilish
+taxminan 50 soniya kutadi. Bot xabari ham serverni uyg'otadi.
+
+## Boshqaruv
+
+**Telefon:** chap tomonda barmoq bilan surish = joystik (oz sursangiz jim yurasiz, yashil;
+oxirigacha = yugurish, to'q sariq). O'ng tomonda surish = qarash. **SAKRA / CHIQ**, 🪨 tosh, 👁 kamera.
+
+**Kompyuter:** WASD, sichqoncha (ekranni bosing), Space = sakrash/chiqish, Shift = jim yurish,
+E = tosh, C = kamera (1-shaxs / 3-shaxs).
+
+## Sozlash
+
+`world.js` ichidagi `C = { ... }`:
+
+| Sozlama | Hozir | Ma'nosi |
+|---|---|---|
+| `MON_RUN` | 13 | Monstr yugurish tezligi (m/s) |
+| `CATCH_R` | 1.45 | Ushlash masofasi |
+| `KEYS` | 3 | Nechta kalit kerak |
+| `ROWS` / `COLS` | 16 / 7 | Hovuz o'lchami |
+| `SPACING` | 5.2 | Platformalar orasi (katta = qiyinroq sakrash) |
+| `CRACK_TIME` | 1.5 | Yoriq platforma necha soniyada cho'kadi |
+| `JUMP_V`, `RUN` | 7.6, 5.6 | Sakrash kuchi va yugurish tezligi |
+
+`NOISE = { ... }` — har bir tovush monstrlarga necha metrdan eshitilishi.
+
+## O'yinni GitHub Pages'da, serverni Render'da saqlash
+
+Odatda kerak emas, chunki Render ikkalasini ham beradi. Agar shunday qilmoqchi bo'lsangiz,
+brauzer fayllarini Pages'ga yuklang va `config.js` da
+`SERVER_URL = 'wss://sizning-servis.onrender.com/ws'` deb yozing.

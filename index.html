@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d0f0c">
+<title>SUKUNAT — Hovuz</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vignette"></div>
+<div id="flash"></div>
+
+<!-- Telefon boshqaruvi -->
+<div id="touch" class="hidden">
+  <div id="joy-base"><div id="joy-knob"></div></div>
+  <button class="tbtn" id="b-jump" data-act="jump"><span class="lbl">SAKRA</span></button>
+  <button class="tbtn" id="b-throw" data-act="throw">🪨<span class="cnt">3</span></button>
+  <button class="tbtn small" id="b-cam" data-act="cam">👁</button>
+  <button class="tbtn small hidden" id="b-next" data-act="next">▶</button>
+</div>
+
+<!-- O'yin HUD -->
+<div id="hud" class="hidden">
+  <div class="top">
+    <button id="b-exit" class="ibtn" aria-label="Chiqish">✕</button>
+    <div class="chip">🔑 <b id="h-keys">0/3</b></div>
+    <div class="chip">🪨 <b id="h-stones">3</b></div>
+    <div id="noise"><span>SHOVQIN</span><div class="bar"><i id="noise-fill"></i></div></div>
+  </div>
+  <div id="h-players"></div>
+  <div id="toasts"></div>
+  <div id="banner"><h2></h2><p></p></div>
+  <div id="spec" class="hidden">👁 Kuzatilmoqda: <b id="spec-name"></b> <span id="spec-hint"></span></div>
+  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera</div>
+</div>
+
+<!-- Menyu -->
+<div id="menu" class="screen">
+  <div class="box">
+    <div class="title">
+      <h1>SUKUNAT</h1>
+      <p class="tag">Ular ko'r. Lekin hammasini eshitadi.</p>
+    </div>
+    <label class="field"><span>Ismingiz</span><input id="name" maxlength="16" placeholder="Ism kiriting" autocomplete="off"></label>
+    <button class="btn primary" id="b-quick">⚡ Tezkor o'yin</button>
+    <button class="btn" id="b-create">➕ Do'stlar bilan xona</button>
+    <div class="row">
+      <input id="code" maxlength="4" placeholder="KOD" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button class="btn" id="b-join">Kirish</button>
+    </div>
+    <button class="btn ghost" id="b-solo">🕯 Yolg'iz o'ynash</button>
+    <details class="how">
+      <summary>Qanday o'ynaladi?</summary>
+      <ul>
+        <li>💧 Katta hovuz. Suv sayoz, lekin unga <b>tegsangiz</b> — monstrlar eshitadi.</li>
+        <li>👹 2 ta monstr <b>ko'r</b>. Ular faqat tovushga yuguradi — shamoldek tez.</li>
+        <li>⬆️ Platformadan platformaga sakrang. Suvga tushsangiz — darhol yaqin platformaga chiqing (<b>CHIQ</b> tugmasi).</li>
+        <li>💀 Suvda qolib ketsangiz — ushlanasiz. Keyin do'stlaringizni kuzatasiz.</li>
+        <li>🔑 3 ta kalitni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>
+        <li>🪨 Tosh oting — monstrlarni boshqa tomonga chalg'iting. Platformalarda tosh uyumlari bor.</li>
+        <li>⚠️ Yoriq platformalar 1.5 soniyada cho'kib ketadi.</li>
+        <li>🤫 Joystikni oz surib yursangiz — jim. Yugursangiz — yaqindagi monstr eshitadi.</li>
+        <li>😈 Har kalit topilgan sari monstrlar uyg'onib, hovuzni aylana boshlaydi.</li>
+      </ul>
+    </details>
+    <p class="foot" id="net-state"></p>
+  </div>
+</div>
+
+<!-- Lobbi -->
+<div id="lobby" class="screen hidden">
+  <div class="box">
+    <p class="small">XONA KODI</p>
+    <div id="l-code" class="code">----</div>
+    <button class="btn" id="b-invite">📨 Do'stlarni chaqirish</button>
+    <div id="l-players" class="slots"></div>
+    <p class="small" id="l-hint">1 dan 4 kishigacha o'ynash mumkin</p>
+    <button class="btn primary" id="b-start">▶ BOSHLASH</button>
+    <button class="btn ghost" id="b-leave">← Chiqish</button>
+  </div>
+</div>
+
+<!-- Natija -->
+<div id="end" class="screen hidden">
+  <div class="box">
+    <h1 id="e-title">...</h1>
+    <p class="tag" id="e-sub"></p>
+    <div id="e-list" class="slots"></div>
+    <button class="btn primary" id="b-again">Davom etish</button>
+    <button class="btn ghost" id="b-menu">Menyu</button>
+  </div>
+</div>
+
+<div id="loading" class="hidden"><div class="spin"></div><p>Ulanmoqda...</p></div>
+<div id="gtoast"></div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>

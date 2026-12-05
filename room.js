@@ -1,0 +1,562 @@
+// SUKUNAT — o'yin xonasi: monstrlar AI, shovqin, ushlash, kalitlar, eshik.
+// Node serverda ham, brauzerda (yolg'iz rejim) ham bir xil ishlaydi.
+import { C, NOISE, CLIENT_NOISES, WATER_NOISES, generateWorld, collideXZ, staticBlocked, groundAt, rng } from './world.js';
+
+export const COLORS = ['#e04848', '#3d8bff', '#3fcf6a', '#f2c230'];
+export const MS = { sleep: 0, alert: 1, hunt: 2, search: 3, ret: 4, patrol: 5, eat: 6 };
+const num = (v) => (Number.isFinite(+v) ? +v : 0);
+const r2 = (v) => Math.round(v * 100) / 100;
+
+// ---------- Navigatsiya to'ri (A*) ----------
+class Nav {
+  constructor(world) {
+    this.w = world;
+    this.cs = 0.8;
+    this.x0 = -C.HALL_X;
+    this.z0 = C.EXIT_EDGE;
+    this.nx = Math.ceil((C.TUNNEL_END - this.x0) / this.cs);
+    this.nz = Math.ceil((C.START_EDGE - this.z0) / this.cs);
+    const n = this.nx * this.nz;
+    this.stat = new Uint8Array(n);
+    this.dyn = new Uint8Array(n);
+    this.g = new Float32Array(n);
+    this.f = new Float32Array(n);
+    this.par = new Int32Array(n);
+    this.seen = new Uint32Array(n);
+    this.done = new Uint32Array(n);
+    this.gen = 0;
+    for (let j = 0; j < this.nz; j++) {
+      for (let i = 0; i < this.nx; i++) {
+        const [x, z] = this.center(j * this.nx + i);
+        this.stat[j * this.nx + i] = staticBlocked(world, x, z, C.MON_R) ? 1 : 0;
+      }
+    }
+    world.platforms.forEach((_, k) => this.mark(k, 1));
+  }
+  center(idx) {
+    return [this.x0 + ((idx % this.nx) + 0.5) * this.cs, this.z0 + (Math.floor(idx / this.nx) + 0.5) * this.cs];
+  }
+  cellOf(x, z) {
+    const i = Math.max(0, Math.min(this.nx - 1, Math.floor((x - this.x0) / this.cs)));
+    const j = Math.max(0, Math.min(this.nz - 1, Math.floor((z - this.z0) / this.cs)));
+    return j * this.nx + i;
+  }
+  mark(k, delta) {
+    const p = this.w.platforms[k];
+    const r = C.MON_R;
+    const i0 = Math.max(0, Math.floor((p.x - p.w / 2 - r - this.x0) / this.cs));
+    const i1 = Math.min(this.nx - 1, Math.floor((p.x + p.w / 2 + r - this.x0) / this.cs));
+    const j0 = Math.max(0, Math.floor((p.z - p.d / 2 - r - this.z0) / this.cs));
+    const j1 = Math.min(this.nz - 1, Math.floor((p.z + p.d / 2 + r - this.z0) / this.cs));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const idx = j * this.nx + i;
+        const [x, z] = this.center(idx);
+        if (Math.abs(x - p.x) < p.w / 2 + r && Math.abs(z - p.z) < p.d / 2 + r) this.dyn[idx] += delta;
+      }
+    }
+  }
+  blocked(idx) {
+    return this.stat[idx] === 1 || this.dyn[idx] > 0;
+  }
+  blockedAt(x, z) {
+    return this.blocked(this.cellOf(x, z));
+  }
+  nearestFree(idx) {
+    if (!this.blocked(idx)) return idx;
+    const ci = idx % this.nx, cj = Math.floor(idx / this.nx);
+    for (let rad = 1; rad < 12; rad++) {
+      let best = -1, bd = 1e9;
+      for (let dj = -rad; dj <= rad; dj++) {
+        for (let di = -rad; di <= rad; di++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== rad) continue;
+          const i = ci + di, j = cj + dj;
+          if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) continue;
+          const k = j * this.nx + i;
+          if (this.blocked(k)) continue;
+          const d = di * di + dj * dj;
+          if (d < bd) { bd = d; best = k; }
+        }
+      }
+      if (best >= 0) return best;
+    }
+    return -1;
+  }
+  los(ax, az, bx, bz) {
+    const d = Math.hypot(bx - ax, bz - az);
+    const steps = Math.ceil(d / 0.35);
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      if (this.blockedAt(ax + (bx - ax) * t, az + (bz - az) * t)) return false;
+    }
+    return true;
+  }
+  path(sx, sz, tx, tz) {
+    let s = this.nearestFree(this.cellOf(sx, sz));
+    const tc = this.cellOf(tx, tz);
+    const exact = !this.blocked(tc);
+    const t = this.nearestFree(tc);
+    if (s < 0 || t < 0) return [];
+    if (s === t) return exact ? [[tx, tz]] : [this.center(t)];
+    const gen = ++this.gen;
+    const nx = this.nx;
+    const [txc, tzc] = [t % nx, Math.floor(t / nx)];
+    const h = (k) => {
+      const dx = Math.abs((k % nx) - txc), dz = Math.abs(Math.floor(k / nx) - tzc);
+      return Math.max(dx, dz) + 0.414 * Math.min(dx, dz);
+    };
+    const heap = [s];
+    this.g[s] = 0;
+    this.f[s] = h(s);
+    this.seen[s] = gen;
+    this.par[s] = -1;
+    const push = (k) => {
+      heap.push(k);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (this.f[heap[p]] <= this.f[heap[i]]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1;
+          let m = i;
+          if (l < heap.length && this.f[heap[l]] < this.f[heap[m]]) m = l;
+          if (r < heap.length && this.f[heap[r]] < this.f[heap[m]]) m = r;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i], heap[m]];
+          i = m;
+        }
+      }
+      return top;
+    };
+    let found = false, expanded = 0;
+    while (heap.length) {
+      const cur = pop();
+      if (this.done[cur] === gen) continue;
+      this.done[cur] = gen;
+      if (cur === t) { found = true; break; }
+      if (++expanded > 9000) break;
+      const ci = cur % nx, cj = Math.floor(cur / nx);
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const i = ci + di, j = cj + dj;
+          if (i < 0 || j < 0 || i >= nx || j >= this.nz) continue;
+          const k = j * nx + i;
+          if (this.blocked(k) || this.done[k] === gen) continue;
+          if (di && dj && (this.blocked(cj * nx + i) || this.blocked(j * nx + ci))) continue;
+          const ng = this.g[cur] + (di && dj ? 1.414 : 1);
+          if (this.seen[k] !== gen || ng < this.g[k]) {
+            this.seen[k] = gen;
+            this.g[k] = ng;
+            this.f[k] = ng + h(k);
+            this.par[k] = cur;
+            push(k);
+          }
+        }
+      }
+    }
+    if (!found) return [];
+    const out = [];
+    for (let k = t; k !== -1 && k !== s; k = this.par[k]) out.push(this.center(k));
+    out.reverse();
+    if (exact) out[out.length - 1] = [tx, tz];
+    return out;
+  }
+  randomFree(R, cx, cz, rad) {
+    for (let i = 0; i < 40; i++) {
+      const x = cx + (R() * 2 - 1) * rad, z = cz + (R() * 2 - 1) * rad;
+      if (x < -C.HALL_X || x > C.HALL_X || z < C.EXIT_EDGE || z > C.START_EDGE) continue;
+      if (!this.blockedAt(x, z)) return [x, z];
+    }
+    return null;
+  }
+}
+
+// ---------- Xona ----------
+export class Room {
+  constructor(code, isPublic = false) {
+    this.code = code;
+    this.pub = isPublic;
+    this.players = new Map();
+    this.hostId = null;
+    this.state = 'lobby';
+    this.time = 0;
+    this.R = rng((Math.random() * 1e9) | 0);
+  }
+  get size() { return this.players.size; }
+  joinError() {
+    if (this.state !== 'lobby') return "O'yin allaqachon boshlangan";
+    if (this.players.size >= C.MAX_PLAYERS) return "Xona to'la (4/4)";
+    return null;
+  }
+  addPlayer({ id, name, send }) {
+    const err = this.joinError();
+    if (err) return err;
+    const usedColors = new Set([...this.players.values()].map((p) => p.color));
+    const color = COLORS.find((c) => !usedColors.has(c)) || COLORS[0];
+    this.players.set(id, { id, name, send, color, x: 0, y: 0, z: 50, ry: 0, a: 0, alive: false, caught: false, escaped: false });
+    if (!this.hostId) this.hostId = id;
+    this.sendRoom();
+    return null;
+  }
+  removePlayer(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.players.delete(id);
+    if (this.hostId === id) this.hostId = this.players.size ? this.players.keys().next().value : null;
+    if (this.state === 'play') {
+      this.broadcast({ t: 'ev', e: 'left', id, name: p.name });
+      this.checkEnd();
+    }
+    if (this.players.size) this.sendRoom();
+  }
+  broadcast(m) {
+    for (const p of this.players.values()) p.send(m);
+  }
+  sendRoom() {
+    this.broadcast({
+      t: 'room', code: this.code, host: this.hostId, state: this.state, pub: this.pub,
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
+    });
+  }
+
+  // ----- O'yinni boshlash -----
+  startGame() {
+    const seed = (Math.random() * 1e9) | 0;
+    this.seed = seed;
+    this.world = generateWorld(seed);
+    this.nav = new Nav(this.world);
+    const n = this.world.platforms.length;
+    this.collapsed = new Uint8Array(n);
+    this.crack = new Float32Array(n);
+    this.restoreAt = new Float32Array(n);
+    this.keysTaken = 0;
+    this.keyOwner = this.world.keys.map(() => null);
+    this.pileTaken = this.world.piles.map(() => false);
+    this.doorOpen = false;
+    this.pending = [];
+    this.time = 0;
+    this.startedAt = Date.now();
+    this.monsters = this.world.monsters.map((m, i) => ({
+      i, x: m.x, z: m.z, ry: -Math.PI / 2, home: { x: m.x, z: m.z },
+      state: 'sleep', t: 0, spd: 0, path: [], pi: 0, target: null, searchC: null, stuckT: 0, lx: m.x, lz: m.z,
+    }));
+    let k = 0;
+    for (const p of this.players.values()) {
+      const s = this.world.spawns[k++ % 4];
+      Object.assign(p, { x: s.x, y: 0, z: s.z, ry: Math.PI, a: 0, alive: true, caught: false, escaped: false, inGame: true });
+    }
+    this.state = 'play';
+    this.broadcast({
+      t: 'start', seed,
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z })),
+    });
+    this.sendRoom();
+  }
+
+  handle(id, m) {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (m.t === 'start') {
+      if (id === this.hostId && this.state === 'lobby') this.startGame();
+      return;
+    }
+    if (this.state !== 'play' || !p.alive) return;
+    switch (m.t) {
+      case 'st':
+        p.x = num(m.x); p.y = num(m.y); p.z = num(m.z); p.ry = num(m.r); p.a = num(m.a) | 0;
+        break;
+      case 'n':
+        if (CLIENT_NOISES.includes(m.k)) this.noise(m.k, num(m.x), num(m.z), id);
+        break;
+      case 'pick': {
+        const k = num(m.k) | 0;
+        const key = this.world.keys[k];
+        if (!key || this.keyOwner[k]) break;
+        if (Math.hypot(p.x - key.x, p.z - key.z) > 2.8) break;
+        this.keyOwner[k] = id;
+        this.keysTaken++;
+        this.broadcast({ t: 'ev', e: 'key', k, id, n: this.keysTaken });
+        if (this.keysTaken >= C.KEYS && !this.doorOpen) {
+          this.doorOpen = true;
+          this.broadcast({ t: 'ev', e: 'door' });
+          this.noise('door', 0, C.EXIT_EDGE + 1.5, null);
+        }
+        break;
+      }
+      case 'pickst': {
+        const i = num(m.i) | 0;
+        const pile = this.world.piles[i];
+        if (!pile || this.pileTaken[i]) break;
+        if (Math.hypot(p.x - pile.x, p.z - pile.z) > 2.8) break;
+        this.pileTaken[i] = true;
+        this.broadcast({ t: 'ev', e: 'pile', i, id });
+        break;
+      }
+      case 'throw':
+        this.throwStone(p, m);
+        break;
+      case 'exit':
+        if (this.doorOpen && p.z < C.Z_END + 3.5 && Math.abs(p.x) < C.DOOR_HALF + 1.2) {
+          p.alive = false;
+          p.escaped = true;
+          this.broadcast({ t: 'ev', e: 'escaped', id, name: p.name });
+          this.checkEnd();
+        }
+        break;
+    }
+  }
+
+  throwStone(p, m) {
+    if (!Array.isArray(m.o) || !Array.isArray(m.v)) return;
+    let [x, y, z] = m.o.map(num);
+    let [vx, vy, vz] = m.v.map(num);
+    if (Math.hypot(vx, vy, vz) > 26 || Math.hypot(x - p.x, z - p.z) > 3) return;
+    this.broadcast({ t: 'ev', e: 'throw', id: p.id, o: [x, y, z].map(r2), v: [vx, vy, vz].map(r2) });
+    const dt = 1 / 60;
+    for (let t = 0; t < 5; t += dt) {
+      vy -= C.STONE_G * dt;
+      x += vx * dt; y += vy * dt; z += vz * dt;
+      const [cx, cz] = collideXZ(this.world, x, z, 0.1, this.collapsed, y < -0.05);
+      if (cx !== x) vx = 0;
+      if (cz !== z) vz = 0;
+      x = cx; z = cz;
+      const g = groundAt(this.world, x, z, this.collapsed);
+      const surf = g === 0 ? 0 : C.WATER_Y;
+      if (y <= surf) {
+        this.pending.push({ at: this.time + t, k: g === 0 ? 'stoneDry' : 'stone', x, z });
+        return;
+      }
+      if (y > C.CEIL_Y - 0.2) { y = C.CEIL_Y - 0.2; vy = -Math.abs(vy) * 0.3; }
+    }
+  }
+
+  noise(k, x, z, by) {
+    const r = NOISE[k];
+    if (!r) return;
+    if (WATER_NOISES.includes(k) || k === 'stoneDry' || k === 'door') {
+      this.broadcast({ t: 'ev', e: 'noise', k, x: r2(x), z: r2(z), id: by });
+    }
+    for (const m of this.monsters) {
+      if (m.state === 'eat') continue;
+      if (Math.hypot(m.x - x, m.z - z) > r) continue;
+      m.target = { x, z };
+      if (m.state === 'hunt') {
+        this.repath(m, x, z);
+      } else if (m.state === 'search') {
+        m.state = 'hunt';
+        this.repath(m, x, z);
+      } else if (m.state !== 'alert') {
+        m.t = m.state === 'sleep' ? 0.65 : 0.45;
+        m.state = 'alert';
+        this.broadcast({ t: 'ev', e: 'alert', m: m.i, x: r2(m.x), z: r2(m.z) });
+      }
+    }
+  }
+
+  repath(m, x, z) {
+    m.path = this.nav.path(m.x, m.z, x, z);
+    m.pi = 0;
+  }
+
+  // Yo'l bo'ylab yurish. Yetib kelsa true qaytaradi.
+  follow(m, dt) {
+    if (m.pi >= m.path.length) return true;
+    let n = 0;
+    while (n++ < 8 && m.pi + 1 < m.path.length && this.nav.los(m.x, m.z, m.path[m.pi + 1][0], m.path[m.pi + 1][1])) m.pi++;
+    const [tx, tz] = m.path[m.pi];
+    const dx = tx - m.x, dz = tz - m.z;
+    const d = Math.hypot(dx, dz);
+    const step = Math.min(d, m.spd * dt);
+    if (d > 0.001) {
+      m.x += (dx / d) * step;
+      m.z += (dz / d) * step;
+      const want = Math.atan2(dx, dz);
+      let diff = want - m.ry;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      m.ry += diff * Math.min(1, dt * 10);
+    }
+    if (d < 0.35) m.pi++;
+    return m.pi >= m.path.length;
+  }
+
+  pickPatrol(m) {
+    const R = this.R;
+    let pt;
+    if (this.doorOpen && R() < 0.6) pt = this.nav.randomFree(R, (R() - 0.5) * 30, C.EXIT_EDGE + 9, 9);
+    else {
+      // tirik o'yinchilar atrofida aylanadi (ko'r, lekin his qiladi)
+      const alive = [...this.players.values()].filter((p) => p.alive);
+      const p = alive.length && R() < 0.55 ? alive[Math.floor(R() * alive.length)] : null;
+      pt = p ? this.nav.randomFree(R, p.x, p.z, 10) : this.nav.randomFree(R, (R() - 0.5) * 36, (R() - 0.5) * 80, 4);
+    }
+    if (pt) this.repath(m, pt[0], pt[1]);
+  }
+
+  tickMonster(m, dt) {
+    const R = this.R;
+    const aggr = this.keysTaken + (this.doorOpen ? 1 : 0);
+    const canPatrol = aggr > m.i;
+    let target = 0;
+    switch (m.state) {
+      case 'sleep':
+        target = 0;
+        if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
+        break;
+      case 'alert':
+        target = 0;
+        if (m.target) {
+          const want = Math.atan2(m.target.x - m.x, m.target.z - m.z);
+          let diff = Math.atan2(Math.sin(want - m.ry), Math.cos(want - m.ry));
+          m.ry += diff * Math.min(1, dt * 12);
+        }
+        m.t -= dt;
+        if (m.t <= 0 && m.target) { m.state = 'hunt'; this.repath(m, m.target.x, m.target.z); }
+        break;
+      case 'hunt':
+        target = C.MON_RUN;
+        if (this.follow(m, dt)) {
+          m.state = 'search'; m.t = 4.5; m.searchC = { ...m.target };
+          const pt = this.nav.randomFree(R, m.searchC.x, m.searchC.z, 3);
+          if (pt) this.repath(m, pt[0], pt[1]);
+        }
+        break;
+      case 'search':
+        target = C.MON_SEARCH;
+        if (this.follow(m, dt)) {
+          const pt = this.nav.randomFree(R, m.searchC.x, m.searchC.z, 3.5);
+          if (pt) this.repath(m, pt[0], pt[1]);
+        }
+        m.t -= dt;
+        if (m.t <= 0) {
+          if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
+          else { m.state = 'ret'; this.repath(m, m.home.x, m.home.z); }
+        }
+        break;
+      case 'ret':
+        target = C.MON_WALK;
+        if (this.follow(m, dt)) { m.state = 'sleep'; m.ry = -Math.PI / 2; }
+        if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
+        break;
+      case 'patrol':
+        target = C.MON_PATROL + aggr * 0.35;
+        if (this.follow(m, dt)) this.pickPatrol(m);
+        break;
+      case 'eat':
+        target = 0;
+        m.t -= dt;
+        if (m.t <= 0) {
+          if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
+          else { m.state = 'ret'; this.repath(m, m.home.x, m.home.z); }
+        }
+        break;
+    }
+    m.spd += (target - m.spd) * Math.min(1, dt * (target > m.spd ? 6 : 10));
+    // Zahira to'qnashuv (cho'kkan platforma qaytib chiqsa va h.k.)
+    const [cx, cz] = collideXZ(this.world, m.x, m.z, C.MON_R, this.collapsed, true);
+    m.x = cx; m.z = cz;
+    // Tiqilib qolishni aniqlash
+    if (m.spd > 1) {
+      m.stuckT += dt;
+      if (m.stuckT > 1.2) {
+        if (Math.hypot(m.x - m.lx, m.z - m.lz) < 0.4 && m.path.length) {
+          const pt = this.nav.randomFree(R, m.x, m.z, 3);
+          if (pt) { const last = m.path[m.path.length - 1]; m.path = [pt, ...this.nav.path(pt[0], pt[1], last[0], last[1])]; m.pi = 0; }
+        }
+        m.stuckT = 0; m.lx = m.x; m.lz = m.z;
+      }
+    }
+    // Ushlash: faqat suvdagi o'yinchilar
+    if (m.state !== 'eat') {
+      for (const p of this.players.values()) {
+        if (!p.alive || p.y > C.WATER_Y + 0.12) continue;
+        if (Math.hypot(p.x - m.x, p.z - m.z) < C.CATCH_R) {
+          p.alive = false;
+          p.caught = true;
+          m.state = 'eat';
+          m.t = 2.4;
+          m.ry = Math.atan2(p.x - m.x, p.z - m.z);
+          this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i });
+          this.checkEnd();
+          break;
+        }
+      }
+    }
+  }
+
+  tickCracks(dt) {
+    const ps = this.world.platforms;
+    for (let i = 0; i < ps.length; i++) {
+      const pl = ps[i];
+      if (this.collapsed[i]) {
+        if (this.time >= this.restoreAt[i]) {
+          this.collapsed[i] = 0;
+          this.nav.mark(i, 1);
+          this.broadcast({ t: 'ev', e: 'restore', i });
+        }
+        continue;
+      }
+      if (!pl.cracked) continue;
+      let on = false;
+      for (const p of this.players.values()) {
+        if (p.alive && p.y > -0.2 && Math.abs(p.x - pl.x) <= pl.w / 2 + 0.1 && Math.abs(p.z - pl.z) <= pl.d / 2 + 0.1) { on = true; break; }
+      }
+      if (on) this.crack[i] += dt;
+      else this.crack[i] = Math.max(0, this.crack[i] - dt * 0.35);
+      if (this.crack[i] >= C.CRACK_TIME) {
+        this.crack[i] = 0;
+        this.collapsed[i] = 1;
+        this.restoreAt[i] = this.time + C.RESTORE_TIME;
+        this.nav.mark(i, -1);
+        this.broadcast({ t: 'ev', e: 'collapse', i });
+        this.noise('collapse', pl.x, pl.z, null);
+      }
+    }
+  }
+
+  checkEnd() {
+    if (this.state !== 'play') return;
+    const ps = [...this.players.values()];
+    if (ps.some((p) => p.alive)) return;
+    this.state = 'ending';
+    const secs = Math.round((Date.now() - this.startedAt) / 1000);
+    const res = ps.map((p) => ({ id: p.id, name: p.name, color: p.color, escaped: p.escaped }));
+    // natijani biroz kechiktirib yuboramiz (ushlanish animatsiyasi ko'rinsin)
+    this.pending.push({ at: this.time + 2.6, end: { t: 'end', res, secs, win: res.some((r) => r.escaped) } });
+  }
+
+  tick(dt) {
+    if (!this.world) return;
+    this.time += dt;
+    // kechiktirilgan shovqinlar / natija
+    if (this.pending.length) {
+      const due = this.pending.filter((e) => e.at <= this.time);
+      this.pending = this.pending.filter((e) => e.at > this.time);
+      for (const e of due) {
+        if (e.end) { this.state = 'lobby'; this.broadcast(e.end); this.sendRoom(); }
+        else if (this.state === 'play') this.noise(e.k, e.x, e.z, null);
+      }
+    }
+    if (this.state !== 'play' && this.state !== 'ending') return;
+    this.tickCracks(dt);
+    for (const m of this.monsters) this.tickMonster(m, dt);
+    const cr = [];
+    for (let i = 0; i < this.crack.length; i++) if (this.crack[i] > 0.01) cr.push([i, r2(this.crack[i] / C.CRACK_TIME)]);
+    this.broadcast({
+      t: 's',
+      p: [...this.players.values()].map((p) => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.ry), p.caught ? 1 : p.escaped ? 2 : 0, p.a]),
+      m: this.monsters.map((m) => [r2(m.x), r2(m.z), r2(m.ry), MS[m.state], r2(m.spd)]),
+      c: cr,
+    });
+  }
+}

@@ -1,0 +1,410 @@
+// SUKUNAT — menyu, lobbi, Telegram integratsiyasi
+import * as THREE from 'three';
+import { Game } from './game.js';
+import { OnlineConn, LocalConn } from './net.js';
+import { Sfx } from './audio.js';
+import { Input } from './input.js';
+import { SERVER_URL } from './config.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const tg = window.Telegram?.WebApp?.initData !== undefined ? window.Telegram.WebApp : null;
+const inTelegram = !!(tg && tg.initData);
+
+const sfx = new Sfx();
+const canvas = $('#c');
+const input = new Input(canvas);
+if (input.touch) document.body.classList.add('touch');
+
+let renderer = null;
+let conn = null;
+let myId = null;
+let room = null;
+let game = null;
+let screen = 'menu';
+let soloStart = false;
+let cfg = {};
+
+// ---------- Telegram ----------
+if (tg) {
+  try {
+    tg.ready();
+    tg.expand();
+    tg.disableVerticalSwipes?.();
+    tg.setHeaderColor?.('#0d0f0c');
+    tg.setBackgroundColor?.('#0d0f0c');
+    tg.BackButton?.onClick(() => goBack());
+  } catch {}
+}
+const tgUser = tg?.initDataUnsafe?.user;
+const startRoom = (tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('room') || '').toUpperCase();
+
+function haptic(kind) {
+  const h = tg?.HapticFeedback;
+  try {
+    if (h && inTelegram) {
+      if (kind === 'error' || kind === 'success' || kind === 'warning') h.notificationOccurred(kind);
+      else h.impactOccurred(kind);
+    } else if (navigator.vibrate && (kind === 'heavy' || kind === 'error')) navigator.vibrate(kind === 'error' ? [90, 50, 140] : 50);
+  } catch {}
+}
+
+fetch('config.json')
+  .then((r) => (r.ok ? r.json() : Promise.reject()))
+  .then((c) => (cfg = c || {}))
+  .catch(() => {
+    // server yo'q (masalan, oddiy hosting yoki ko'rib chiqish nusxasi) — faqat yolg'iz rejim
+    if (SERVER_URL) return;
+    document.body.classList.add('offline');
+    $('#net-state').textContent = "Bu nusxada server yo'q — faqat yolg'iz rejim. Online uchun serverga joylang.";
+  });
+
+// ---------- Ism ----------
+const nameInput = $('#name');
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+nameInput.value = store.get('sk_name') || tgUser?.first_name || '';
+function playerName() {
+  let n = nameInput.value.trim().slice(0, 16);
+  if (!n) n = tgUser?.first_name || "O'yinchi" + Math.floor(Math.random() * 90 + 10);
+  store.set('sk_name', n);
+  return n;
+}
+
+// ---------- Kichik xabar ----------
+let gtTimer;
+function toast(msg) {
+  const el = $('#gtoast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(gtTimer);
+  gtTimer = setTimeout(() => el.classList.remove('on'), 3200);
+}
+
+// ---------- HUD (o'yin ichida) ----------
+const hud = {
+  _climb: null, _noise: -1, _danger: -1, _spec: undefined,
+  setKeys(n, t) { $('#h-keys').textContent = `${n}/${t}`; },
+  setStones(n) {
+    $('#h-stones').textContent = n;
+    $('#b-throw .cnt').textContent = n;
+  },
+  toast(msg, kind = '') {
+    const box = $('#toasts');
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind;
+    el.textContent = msg;
+    box.prepend(el);
+    while (box.children.length > 3) box.lastChild.remove();
+    setTimeout(() => el.classList.add('out'), 2600);
+    setTimeout(() => el.remove(), 3100);
+  },
+  banner(title, sub, kind = '') {
+    const b = $('#banner');
+    if (!title) { b.classList.remove('on'); return; }
+    b.className = 'on ' + kind;
+    b.querySelector('h2').textContent = title;
+    b.querySelector('p').textContent = sub || '';
+  },
+  setPlayers(list) {
+    $('#h-players').innerHTML = list
+      .map((p) => `<span class="pp s${p.status}" style="--c:${p.color}">${p.status === 1 ? '💀 ' : p.status === 2 ? '🚪 ' : ''}${esc(p.name)}${p.me ? ' (siz)' : ''}</span>`)
+      .join('');
+  },
+  setNoise(v) {
+    if (Math.abs(v - this._noise) < 0.02) return;
+    this._noise = v;
+    $('#noise-fill').style.transform = `scaleX(${v.toFixed(3)})`;
+    $('#noise').classList.toggle('hot', v > 0.45);
+  },
+  setDanger(v) {
+    if (Math.abs(v - this._danger) < 0.01) return;
+    this._danger = v;
+    $('#vignette').style.opacity = v.toFixed(3);
+  },
+  pulse() {
+    const v = $('#vignette');
+    v.classList.remove('beat');
+    void v.offsetWidth;
+    v.classList.add('beat');
+  },
+  setClimb(b) {
+    if (b === this._climb) return;
+    this._climb = b;
+    $('#b-jump').classList.toggle('climb', b);
+    $('#b-jump .lbl').textContent = b ? 'CHIQ' : 'SAKRA';
+  },
+  setSpectate(name, multi) {
+    const key = name + '|' + multi;
+    if (key === this._spec) return;
+    this._spec = key;
+    $('#spec').classList.toggle('hidden', !name);
+    $('#spec-name').textContent = name || '';
+    $('#spec-hint').textContent = multi ? (input.touch ? '' : '· sichqoncha: keyingisi') : '';
+    $('#b-next').classList.toggle('hidden', !(name && multi));
+    $('#b-throw').classList.toggle('hidden', !!name);
+    $('#b-jump').classList.toggle('hidden', !!name);
+  },
+  flash(kind) {
+    const f = $('#flash');
+    f.className = '';
+    void f.offsetWidth;
+    f.className = 'on ' + kind;
+  },
+  reset() {
+    this._climb = null; this._noise = -1; this._danger = -1; this._spec = undefined;
+    $('#toasts').innerHTML = '';
+    this.banner(null);
+    this.setSpectate(null, false);
+    this.setClimb(false);
+    this.setNoise(0);
+    this.setDanger(0);
+  },
+};
+
+// ---------- Ekranlar ----------
+function show(name) {
+  screen = name;
+  for (const id of ['menu', 'lobby', 'end']) $('#' + id).classList.toggle('hidden', id !== name);
+  const ing = name === 'game';
+  document.body.classList.toggle('ingame', ing);
+  $('#hud').classList.toggle('hidden', !ing);
+  $('#touch').classList.toggle('hidden', !ing);
+  $('#loading').classList.add('hidden');
+  if (tg?.BackButton) {
+    try { name === 'menu' ? tg.BackButton.hide() : tg.BackButton.show(); } catch {}
+  }
+}
+
+function loading(on, text = 'Ulanmoqda...') {
+  $('#loading').classList.toggle('hidden', !on);
+  $('#loading p').textContent = text;
+}
+
+function renderLobby() {
+  if (!room) return;
+  $('#l-code').textContent = conn?.online ? room.code : 'SOLO';
+  const slots = [];
+  for (let i = 0; i < 4; i++) {
+    const p = room.players[i];
+    if (p) {
+      const badge = [p.id === room.host ? '👑 host' : '', p.id === myId ? 'siz' : ''].filter(Boolean).join(' · ');
+      slots.push(`<div class="slot" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}<span class="badge">${badge}</span></div>`);
+    } else slots.push(`<div class="slot empty">bo'sh joy...</div>`);
+  }
+  $('#l-players').innerHTML = slots.join('');
+  const host = room.host === myId;
+  $('#b-start').disabled = !host || room.state !== 'lobby';
+  $('#b-start').textContent = host ? `▶ BOSHLASH (${room.players.length}/4)` : 'Host boshlashini kuting...';
+  $('#l-hint').textContent = room.pub ? "Tezkor o'yin: boshqa o'yinchilar ham qo'shilishi mumkin" : "Kodni do'stlaringizga yuboring · 1–4 kishi";
+}
+
+// ---------- Aloqa ----------
+function closeConn() {
+  if (conn) {
+    const c = conn;
+    conn = null;
+    c.close();
+  }
+  room = null;
+  myId = null;
+}
+
+function wire(c) {
+  c.onmsg = (m) => { if (c === conn) onMsg(m); };
+  c.onclose = () => {
+    if (c !== conn) return;
+    const wasOpen = c.opened;
+    conn = null;
+    room = null;
+    stopGame();
+    show('menu');
+    toast(wasOpen ? 'Server bilan aloqa uzildi' : "Serverga ulanib bo'lmadi. Yolg'iz rejimda o'ynab ko'ring.");
+  };
+}
+
+function online() {
+  if (conn && conn.online) return conn;
+  closeConn();
+  const url = SERVER_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+  const c = new OnlineConn(url);
+  c.opened = false;
+  conn = c;
+  wire(c);
+  c.send({ t: 'hello', name: playerName() });
+  loading(true);
+  return c;
+}
+
+function onMsg(m) {
+  switch (m.t) {
+    case 'welcome':
+      myId = m.id;
+      if (conn) conn.opened = true;
+      break;
+    case 'room':
+      room = m;
+      if (game || screen === 'end') return renderLobby();
+      if (!conn?.online) {
+        if (soloStart && m.state === 'lobby') { soloStart = false; conn.send({ t: 'start' }); }
+        return;
+      }
+      if (m.state === 'lobby') { show('lobby'); renderLobby(); }
+      break;
+    case 'start':
+      beginGame(m);
+      break;
+    case 'end':
+      onEnd(m);
+      break;
+    case 'err':
+      loading(false);
+      toast(m.msg);
+      if (!room) show('menu');
+      break;
+    case 'left':
+      room = null;
+      show('menu');
+      break;
+    default:
+      game?.onMessage(m);
+  }
+}
+
+// ---------- O'yin ----------
+function ensureRenderer() {
+  if (renderer) return;
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, input.touch ? 1.5 : 2));
+}
+
+function beginGame(m) {
+  stopGame();
+  ensureRenderer();
+  show('game');
+  hud.reset();
+  input.reset();
+  input.enabled = true;
+  sfx.unlock();
+  sfx.ambience(true);
+  game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic });
+  hud.banner('SUKUNAT', 'Kalitlarni toping. Suvga tegmang.', 'intro');
+  setTimeout(() => game && hud.banner(null), 2600);
+  if (inTelegram && input.touch && tg.isVersionAtLeast?.('8.0')) {
+    try { tg.requestFullscreen(); } catch {}
+  }
+}
+
+function stopGame() {
+  if (game) {
+    game.stop();
+    game = null;
+  }
+  input.enabled = false;
+  input.reset();
+  sfx.ambience(false);
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  if (inTelegram && tg.isFullscreen) {
+    try { tg.exitFullscreen(); } catch {}
+  }
+}
+
+function onEnd(m) {
+  setTimeout(() => {
+    stopGame();
+    const mine = m.res.find((r) => r.id === myId);
+    $('#end').className = 'screen ' + (m.win ? 'win' : 'lose');
+    $('#e-title').textContent = m.win ? (mine?.escaped ? 'QOCHIB QUTULDINGIZ' : "JAMOA QUTULDI") : 'HAMMA USHLANDI';
+    const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, '0');
+    $('#e-sub').textContent = `Vaqt: ${mm}:${ss} · Qutulganlar: ${m.res.filter((r) => r.escaped).length}/${m.res.length}`;
+    $('#e-list').innerHTML = m.res
+      .map((r) => `<div class="slot" style="--c:${r.color}"><span class="dot"></span>${esc(r.name)}<span class="badge">${r.escaped ? '🚪 qutuldi' : '💀 ushlandi'}</span></div>`)
+      .join('');
+    $('#b-again').textContent = conn?.online ? 'Lobbiga qaytish' : "Qayta o'ynash";
+    show('end');
+  }, 600);
+}
+
+function goBack() {
+  sfx.click();
+  if (screen === 'game') return confirmLeave();
+  if (screen === 'lobby' || screen === 'end') return leave();
+}
+
+let leaveAsk = 0;
+function confirmLeave() {
+  if (inTelegram && tg.showConfirm) {
+    try { tg.showConfirm("O'yindan chiqasizmi?", (ok) => ok && leave()); return; } catch {}
+  }
+  // brauzerda (va iframe ichida) confirm() ishlamasligi mumkin — ikki marta bosish
+  if (Date.now() - leaveAsk < 2500) return leave();
+  leaveAsk = Date.now();
+  hud.toast('Chiqish uchun ✕ ni yana bosing', '');
+}
+
+function leave() {
+  stopGame();
+  if (conn?.online) conn.send({ t: 'leave' });
+  else closeConn();
+  room = null;
+  show('menu');
+}
+
+function inviteLink(code) {
+  if (cfg.bot && cfg.app) return `https://t.me/${cfg.bot}/${cfg.app}?startapp=${code}`;
+  if (cfg.bot) return `https://t.me/${cfg.bot}?start=${code}`;
+  return `${location.origin}${location.pathname}?room=${code}`;
+}
+
+// ---------- Tugmalar ----------
+const tap = (sel, fn) => $(sel).addEventListener('click', (e) => { sfx.unlock(); sfx.click(); fn(e); });
+tap('#b-quick', () => { online().send({ t: 'quick' }); });
+tap('#b-create', () => { online().send({ t: 'create' }); });
+tap('#b-join', () => {
+  const code = $('#code').value.trim().toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) return toast('Kod 4 ta harfdan iborat');
+  online().send({ t: 'join', code });
+});
+tap('#b-solo', () => {
+  closeConn();
+  conn = new LocalConn();
+  wire(conn);
+  soloStart = true;
+  conn.send({ t: 'hello', name: playerName() });
+  conn.send({ t: 'create' });
+});
+tap('#b-start', () => conn?.send({ t: 'start' }));
+tap('#b-leave', () => leave());
+tap('#b-invite', () => {
+  if (!room) return;
+  const link = inviteLink(room.code);
+  const text = `🕯 SUKUNAT: men bilan o'yna! Xona kodi: ${room.code}`;
+  if (inTelegram) {
+    try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`); return; } catch {}
+  }
+  if (navigator.share) navigator.share({ title: 'SUKUNAT', text, url: link }).catch(() => {});
+  else navigator.clipboard?.writeText(link).then(() => toast('Havola nusxalandi'), () => toast(link));
+});
+tap('#b-again', () => {
+  if (conn?.online) { show('lobby'); renderLobby(); }
+  else if (conn) conn.send({ t: 'start' });
+  else show('menu');
+});
+tap('#b-menu', () => leave());
+$('#b-exit').addEventListener('click', () => confirmLeave());
+$('#code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); });
+$('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#b-join').click(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && screen === 'game' && !document.pointerLockElement) confirmLeave(); });
+
+// Har qanday birinchi teginish — ovozni yoqadi (brauzer talabi)
+addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+
+// ---------- Ishga tushirish ----------
+show('menu');
+$('#net-state').textContent = inTelegram ? `Salom, ${tgUser?.first_name || "o'yinchi"}!` : '';
+if (/^[A-Z]{4}$/.test(startRoom)) {
+  online().send({ t: 'join', code: startRoom });
+}
+window.__sukunat = { get game() { return game; }, get room() { return room; }, sfx, input };

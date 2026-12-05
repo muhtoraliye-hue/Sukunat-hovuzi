@@ -1,0 +1,228 @@
+// SUKUNAT — umumiy dunyo (server va brauzer ikkalasi ishlatadi)
+// Koordinatalar metrda. Platforma usti y=0, hovuz tubi y=POOL_Y, suv yuzasi y=WATER_Y.
+
+export const C = {
+  HALL_X: 22,          // zalning yarim kengligi
+  Z_START: 58,         // boshlanish devori
+  START_EDGE: 45,      // boshlanish quruq poli shu yerdan boshlanadi
+  COLS: 7,
+  ROWS: 16,
+  SPACING: 5.2,        // platformalar orasidagi markaz masofa
+  FIRST_ROW_Z: 41,
+  WATER_Y: -0.38,
+  POOL_Y: -1.0,
+  CEIL_Y: 9,
+  PLAYER_R: 0.32,
+  GRAVITY: 22,
+  JUMP_V: 7.6,
+  RUN: 5.6,
+  WALK: 2.4,
+  WADE: 2.0,
+  MON_R: 0.45,
+  MON_RUN: 13,         // "shamol tezligida"
+  MON_SEARCH: 3.4,
+  MON_WALK: 2.3,
+  MON_PATROL: 2.8,
+  CATCH_R: 1.45,
+  KEYS: 3,
+  STONES: 3,
+  MAX_PLAYERS: 4,
+  LAIR_X: 28,
+  TUNNEL_END: 34,
+  TUNNEL_HALF: 3.6,
+  DOOR_HALF: 2.2,
+  STONE_G: 18,
+  CRACK_TIME: 1.5,     // yoriq platforma necha soniyada cho'kadi
+  RESTORE_TIME: 9,
+};
+C.LAST_ROW_Z = C.FIRST_ROW_Z - (C.ROWS - 1) * C.SPACING; // -37
+C.EXIT_EDGE = C.LAST_ROW_Z - 1.6 - 2.4;                   // -41
+C.Z_END = C.EXIT_EDGE - 12;                               // -53
+C.LAIR_Z = (C.FIRST_ROW_Z + C.LAST_ROW_Z) / 2;            // 2
+
+// Shovqin radiuslari (monstr shu masofadan eshitadi)
+export const NOISE = {
+  splash: 60,   // suvga tushish
+  hop: 22,      // suvda sakrash
+  wade: 20,     // suvda yurish
+  climb: 18,    // suvdan chiqish
+  land: 7,      // platformaga qattiq tushish
+  run: 4.5,     // platformada yugurish
+  stone: 34,    // tosh suvga tushdi
+  stoneDry: 12, // tosh platformaga tushdi
+  collapse: 45, // platforma cho'kdi
+  door: 80,     // eshik ochildi
+};
+export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run'];
+export const WATER_NOISES = ['splash', 'hop', 'wade', 'climb', 'stone', 'collapse'];
+
+export function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const colX = (c) => (c - (C.COLS - 1) / 2) * C.SPACING;
+export const rowZ = (r) => C.FIRST_ROW_Z - r * C.SPACING;
+
+export function generateWorld(seed) {
+  const R = rng(seed);
+  // 1) Kafolatlangan yo'l: boshlanishdan chiqishgacha (faqat oldinga yoki yonga)
+  const onPath = new Set();
+  let c = Math.floor(R() * C.COLS);
+  for (let r = 0; r < C.ROWS; r++) {
+    onPath.add(r * C.COLS + c);
+    const side = R() < 0.5 ? 1 + Math.floor(R() * 2) : 0;
+    const dir = R() < 0.5 ? -1 : 1;
+    for (let s = 0; s < side; s++) {
+      const nc = c + dir;
+      if (nc < 0 || nc >= C.COLS) break;
+      c = nc;
+      onPath.add(r * C.COLS + c);
+    }
+  }
+  // 2) Platformalar
+  const platforms = [];
+  for (let r = 0; r < C.ROWS; r++) {
+    for (let cc = 0; cc < C.COLS; cc++) {
+      const path = onPath.has(r * C.COLS + cc);
+      const roll = R();
+      if (!path && roll > 0.42) continue;
+      const size = path ? 3.0 + R() * 0.4 : 2.5 + R() * 0.9;
+      const w = size + (R() - 0.5) * 0.3;
+      const d = size + (R() - 0.5) * 0.3;
+      const jit = path ? 0.5 : 0.7;
+      const x = colX(cc) + (R() - 0.5) * jit;
+      const z = rowZ(r) + (R() - 0.5) * jit;
+      const cracked = !path && r >= 1 && R() < 0.24;
+      platforms.push({ i: platforms.length, r, c: cc, x, z, w, d, path, cracked });
+    }
+  }
+  // 3) Kalitlar — har biri xaritaning turli qismida
+  const used = new Set();
+  const keys = [];
+  const bands = [[2, 6], [6, 10], [10, 14]];
+  for (const [a, b] of bands) {
+    const inBand = (p) => p.r >= a && p.r < b && !used.has(p.i);
+    let cand = platforms.filter((p) => inBand(p) && !p.path && !p.cracked);
+    if (!cand.length) cand = platforms.filter((p) => inBand(p) && !p.cracked);
+    if (!cand.length) cand = platforms.filter((p) => !used.has(p.i) && !p.cracked && p.r > 0);
+    const p = cand[Math.floor(R() * cand.length)];
+    used.add(p.i);
+    keys.push({ x: p.x, z: p.z, pi: p.i });
+  }
+  // 4) Tosh uyumlari (+2 tosh)
+  const piles = [];
+  for (let k = 0; k < 3; k++) {
+    const cand = platforms.filter((p) => !used.has(p.i) && !p.cracked && p.r >= 1 && p.r <= 14);
+    if (!cand.length) break;
+    const p = cand[Math.floor(R() * cand.length)];
+    used.add(p.i);
+    piles.push({ x: p.x + (R() - 0.5) * 0.8, z: p.z + (R() - 0.5) * 0.8, pi: p.i });
+  }
+  // 5) Ustunlar (suvda devor yonida + quruq pollarda)
+  const pillars = [];
+  for (let z = rowZ(0) - C.SPACING / 2; z > C.LAST_ROW_Z; z -= C.SPACING * 2) {
+    pillars.push({ x: -19.4, z, r: 0.85 });
+    if (Math.abs(z - C.LAIR_Z) > 6) pillars.push({ x: 19.4, z, r: 0.85 });
+  }
+  for (const x of [-12, 12]) {
+    pillars.push({ x, z: 51.5, r: 0.85 });
+    pillars.push({ x, z: C.EXIT_EDGE - 6, r: 0.85 });
+  }
+  const monsters = [
+    { x: C.LAIR_X, z: C.LAIR_Z - 1.5 },
+    { x: C.LAIR_X + 2.6, z: C.LAIR_Z + 1.5 },
+  ];
+  const spawns = [-3, -1, 1, 3].map((x) => ({ x, z: 52 }));
+  return { seed, platforms, keys, piles, pillars, monsters, spawns, lair: { x: C.LAIR_X, z: C.LAIR_Z } };
+}
+
+export function isDryFloor(x, z) {
+  return z >= C.START_EDGE || z <= C.EXIT_EDGE;
+}
+
+export function platformAt(world, x, z, collapsed, margin = 0.15) {
+  const ps = world.platforms;
+  for (let i = 0; i < ps.length; i++) {
+    if (collapsed && collapsed[i]) continue;
+    const p = ps[i];
+    if (Math.abs(x - p.x) <= p.w / 2 + margin && Math.abs(z - p.z) <= p.d / 2 + margin) return i;
+  }
+  return -1;
+}
+
+// Oyoq ostidagi qattiq yuza balandligi
+export function groundAt(world, x, z, collapsed) {
+  if (x <= C.HALL_X && isDryFloor(x, z)) return 0;
+  return platformAt(world, x, z, collapsed) >= 0 ? 0 : C.POOL_Y;
+}
+
+// Doirani (x,z,r) devorlar, ustunlar va (walls=true bo'lsa) platforma yon tomonlaridan itarib chiqaradi
+export function collideXZ(world, x, z, r, collapsed, walls) {
+  const lz = world.lair.z;
+  const band = C.TUNNEL_HALF - r;
+  // Zal chegaralari + monstr tunneli
+  if (x > C.HALL_X - r) {
+    const inBand = Math.abs(z - lz) <= band && z < C.START_EDGE && z > C.EXIT_EDGE;
+    if (x > C.HALL_X && !inBand) {
+      z = Math.max(lz - band, Math.min(lz + band, z));
+    } else if (!inBand) {
+      x = C.HALL_X - r;
+    }
+    if (x > C.TUNNEL_END - r) x = C.TUNNEL_END - r;
+  }
+  if (x < -C.HALL_X + r) x = -C.HALL_X + r;
+  if (z > C.Z_START - r) z = C.Z_START - r;
+  if (z < C.Z_END + r) z = C.Z_END + r;
+  // Ustunlar
+  for (const p of world.pillars) {
+    const dx = x - p.x, dz = z - p.z;
+    const rr = p.r + r;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < rr * rr) {
+      const d = Math.sqrt(d2) || 0.0001;
+      x = p.x + (dx / d) * rr;
+      z = p.z + (dz / d) * rr;
+    }
+  }
+  if (walls) {
+    if (x <= C.HALL_X) {
+      if (z > C.START_EDGE - r) z = C.START_EDGE - r;
+      if (z < C.EXIT_EDGE + r) z = C.EXIT_EDGE + r;
+    }
+    const ps = world.platforms;
+    for (let i = 0; i < ps.length; i++) {
+      if (collapsed && collapsed[i]) continue;
+      const p = ps[i];
+      const hx = p.w / 2 + r, hz = p.d / 2 + r;
+      const dx = x - p.x, dz = z - p.z;
+      if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
+        const px = hx - Math.abs(dx), pz = hz - Math.abs(dz);
+        if (px < pz) x = p.x + (dx >= 0 ? hx : -hx);
+        else z = p.z + (dz >= 0 ? hz : -hz);
+      }
+    }
+  }
+  return [x, z];
+}
+
+// Monstr uchun: bu nuqta to'siqmi? (platformalarsiz — ular alohida belgilanadi)
+export function staticBlocked(world, x, z, r) {
+  if (x < -C.HALL_X + r) return true;
+  if (z < C.EXIT_EDGE + r || z > C.START_EDGE - r) return true;
+  if (x > C.HALL_X - r) {
+    if (Math.abs(z - world.lair.z) > C.TUNNEL_HALF - r) return true;
+    if (x > C.TUNNEL_END - r) return true;
+  }
+  for (const p of world.pillars) {
+    const dx = x - p.x, dz = z - p.z, rr = p.r + r;
+    if (dx * dx + dz * dz < rr * rr) return true;
+  }
+  return false;
+}

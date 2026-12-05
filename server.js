@@ -1,0 +1,202 @@
+// SUKUNAT server: statik fayllar + WebSocket xonalar + Telegram bot
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acceptUpgrade } from './ws.js';
+import { Room } from './room.js';
+import { bot, startBot, handleUpdate, publicConfig } from './bot.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = __dirname;
+// serverning o'z fayllari brauzerga berilmaydi
+const PRIVATE = new Set(['server.js', 'ws.js', 'bot.js', 'package.json', 'README.md']);
+const PORT = Number(process.env.PORT) || 3000;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+};
+
+// ---------- HTTP ----------
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  let p = decodeURIComponent(url.pathname);
+
+  if (p === '/health') {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    return res.end(`ok rooms=${rooms.size} players=${clients.size}`);
+  }
+  if (p === '/config.json') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(publicConfig()));
+  }
+  if (bot.hookPath && p === bot.hookPath && req.method === 'POST') {
+    if (req.headers['x-telegram-bot-api-secret-token'] !== bot.secret) {
+      res.writeHead(403);
+      return res.end();
+    }
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 1e6) req.destroy(); });
+    req.on('end', () => {
+      res.writeHead(200);
+      res.end('ok');
+      try { handleUpdate(JSON.parse(body)).catch(() => {}); } catch {}
+    });
+    return;
+  }
+
+  if (p === '/' || p === '') p = '/index.html';
+  const file = path.resolve(PUBLIC, '.' + p);
+  if (!file.startsWith(PUBLIC + path.sep) || PRIVATE.has(path.basename(file)) || path.basename(file).startsWith('.')) {
+    res.writeHead(403);
+    return res.end();
+  }
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('404');
+    }
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(file)] || 'application/octet-stream',
+      'content-length': st.size,
+      'cache-control': p.endsWith('.html') ? 'no-cache' : 'public, max-age=300',
+    });
+    fs.createReadStream(file).pipe(res);
+  });
+});
+
+// ---------- O'yinchilar va xonalar ----------
+const rooms = new Map();
+const clients = new Map();
+let nextId = 1;
+
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+function newCode() {
+  for (;;) {
+    let c = '';
+    for (let i = 0; i < 4; i++) c += LETTERS[Math.floor(Math.random() * LETTERS.length)];
+    if (!rooms.has(c)) return c;
+  }
+}
+
+function cleanName(n) {
+  const s = String(n || '').replace(/[<>&"'`\n\r\t]/g, '').trim().slice(0, 16);
+  return s || "O'yinchi";
+}
+
+function leaveRoom(c) {
+  const r = c.room;
+  if (!r) return;
+  c.room = null;
+  r.removePlayer(c.id);
+  if (r.size === 0) rooms.delete(r.code);
+}
+
+function joinRoom(c, r) {
+  const err = r.addPlayer({ id: c.id, name: c.name, send: c.send });
+  if (err) return c.send({ t: 'err', msg: err });
+  c.room = r;
+}
+
+function makeRoom(pub) {
+  const r = new Room(newCode(), pub);
+  rooms.set(r.code, r);
+  return r;
+}
+
+function handle(c, m) {
+  switch (m.t) {
+    case 'hello':
+      c.name = cleanName(m.name);
+      break;
+    case 'create':
+      leaveRoom(c);
+      joinRoom(c, makeRoom(false));
+      break;
+    case 'quick': {
+      leaveRoom(c);
+      const open = [...rooms.values()].filter((r) => r.pub && !r.joinError()).sort((a, b) => b.size - a.size)[0];
+      joinRoom(c, open || makeRoom(true));
+      break;
+    }
+    case 'join': {
+      const code = String(m.code || '').toUpperCase().trim();
+      const r = rooms.get(code);
+      if (!r) return c.send({ t: 'err', msg: 'Xona topilmadi: ' + code });
+      if (c.room === r) return r.sendRoom();
+      const err = r.joinError();
+      if (err) return c.send({ t: 'err', msg: err });
+      leaveRoom(c);
+      joinRoom(c, r);
+      break;
+    }
+    case 'leave':
+      leaveRoom(c);
+      c.send({ t: 'left' });
+      break;
+    case 'ping':
+      c.send({ t: 'pong', at: m.at });
+      break;
+    default:
+      if (c.room) c.room.handle(c.id, m);
+  }
+}
+
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname !== '/ws') return socket.destroy();
+  acceptUpgrade(req, socket, head, (ws) => {
+    const c = { id: 'p' + nextId++, ws, name: "O'yinchi", room: null, budget: 0, budgetAt: Date.now() };
+    c.send = (o) => { if (ws.open) ws.send(JSON.stringify(o)); };
+    clients.set(c.id, c);
+    c.send({ t: 'welcome', id: c.id });
+    ws.on('message', (txt) => {
+      // oddiy spam himoyasi: soniyasiga 80 tadan ko'p xabar tashlanadi
+      const now = Date.now();
+      if (now - c.budgetAt > 1000) { c.budgetAt = now; c.budget = 0; }
+      if (++c.budget > 80) return;
+      let m;
+      try { m = JSON.parse(txt); } catch { return; }
+      if (!m || typeof m.t !== 'string') return;
+      try { handle(c, m); } catch (e) { console.error('handle error', e); }
+    });
+    ws.on('close', () => {
+      leaveRoom(c);
+      clients.delete(c.id);
+    });
+  });
+});
+
+// ---------- O'yin sikli (20 Hz) ----------
+let last = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  for (const r of rooms.values()) {
+    try { r.tick(dt); } catch (e) { console.error('tick error', e); }
+  }
+}, 50);
+
+// Ping: o'lik ulanishlarni tozalash
+setInterval(() => {
+  const now = Date.now();
+  for (const c of clients.values()) {
+    if (now - c.ws.lastSeen > 70000) c.ws.close(1001);
+    else c.ws.ping();
+  }
+}, 20000);
+
+server.listen(PORT, () => {
+  console.log(`SUKUNAT server: http://localhost:${PORT}`);
+  startBot();
+});
