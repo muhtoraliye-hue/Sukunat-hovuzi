@@ -1,6 +1,6 @@
 // SUKUNAT — o'yin xonasi: monstrlar AI, shovqin, ushlash, kalitlar, eshik.
 // Node serverda ham, brauzerda (yolg'iz rejim) ham bir xil ishlaydi.
-import { C, NOISE, CLIENT_NOISES, WATER_NOISES, generateWorld, collideXZ, staticBlocked, groundAt, rng } from './world.js';
+import { C, NOISE, CLIENT_NOISES, WATER_NOISES, generateWorld, collideXZ, staticBlocked, groundAt, rng, platformAt, inCabin } from './world.js';
 
 // Qiyinlik: 0 Oson, 1 Odatiy, 2 Dahshat (monstr tezligi va eshitishi)
 export const DIFFS = [
@@ -10,7 +10,7 @@ export const DIFFS = [
 ];
 
 export const COLORS = ['#e04848', '#3d8bff', '#3fcf6a', '#f2c230'];
-export const MS = { sleep: 0, alert: 1, hunt: 2, search: 3, ret: 4, patrol: 5, eat: 6 };
+export const MS = { sleep: 0, alert: 1, hunt: 2, search: 3, ret: 4, patrol: 5, eat: 6, lurk: 7 };
 const num = (v) => (Number.isFinite(+v) ? +v : 0);
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -182,6 +182,7 @@ class Nav {
   randomFree(R, cx, cz, rad) {
     for (let i = 0; i < 40; i++) {
       const x = cx + (R() * 2 - 1) * rad, z = cz + (R() * 2 - 1) * rad;
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
       if (x < -C.HALL_X || x > C.HALL_X || z < C.EXIT_EDGE || z > C.START_EDGE) continue;
       if (!this.blockedAt(x, z)) return [x, z];
     }
@@ -262,6 +263,7 @@ export class Room {
       players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, x: r2(q.x), y: r2(q.y), z: r2(q.z), st: q.caught ? 1 : q.escaped ? 2 : 0 })),
       keys: this.keyOwner.map(Boolean), n: this.keysTaken, door: this.doorOpen, piles: this.pileTaken,
       collapsed: [...this.collapsed].map((v, i) => (v ? i : -1)).filter((i) => i >= 0),
+      bats: this.batTaken, xs: this.xTaken, secret: this.secretOpen, silver: this.silverOwner, amulet: !!p.amulet,
     });
   }
 
@@ -324,22 +326,27 @@ export class Room {
     this.keyOwner = this.world.keys.map(() => null);
     this.pileTaken = this.world.piles.map(() => false);
     this.doorOpen = false;
+    this.batTaken = this.world.batteries.map(() => false);
+    this.xTaken = this.world.secret.items.map(() => false);
+    this.silverOwner = null;
+    this.secretOpen = false;
     this.pending = [];
     this.time = 0;
     this.startedAt = Date.now();
     this.monsters = this.world.monsters.map((m, i) => ({
       i, x: m.x, z: m.z, ry: -Math.PI / 2, home: { x: m.x, z: m.z },
-      state: 'sleep', t: 0, spd: 0, path: [], pi: 0, target: null, searchC: null, stuckT: 0, lx: m.x, lz: m.z,
+      state: 'sleep', t: 0, spd: 0, path: [], pi: 0, target: null, searchC: null, stuckT: 0, lx: m.x, lz: m.z, mem: [],
     }));
     let k = 0;
     for (const p of this.players.values()) {
       const s = this.world.spawns[k++ % 4];
-      Object.assign(p, { x: s.x, y: 0, z: s.z, ry: Math.PI, a: 0, alive: true, caught: false, escaped: false, inGame: true });
+      Object.assign(p, { x: s.x, y: 0, z: s.z, ry: Math.PI, a: 0, alive: true, caught: false, escaped: false, inGame: true, vx: 0, vz: 0, stT: 0, hidden: false, l: 1, ly: 0, lp: 0 });
+      if (level === 1) p.amulet = false;
     }
     this.state = 'play';
     this.broadcast({
       t: 'start', seed, level, diff: this.diff,
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z, amulet: !!p.amulet })),
     });
     this.sendRoom();
   }
@@ -363,15 +370,42 @@ export class Room {
       if (this.state === 'play') this.signal(p, m);
       return;
     }
+    if (m.t === 'voice') {
+      // ratsiya: 4 soniyagacha ovoz (8 kHz, mu-law). Ushlanganlar ham gapira oladi.
+      if (this.state === 'lobby' || typeof m.data !== 'string' || m.data.length > 120000) return;
+      if (this.time - (p.voiceAt ?? -9) < 2) return;
+      p.voiceAt = this.time;
+      for (const q of this.players.values()) if (q.id !== id) q.send({ t: 'voice', id, name: p.name, color: p.color, data: m.data });
+      if (this.state === 'play' && p.alive && !p.hidden) this.noise('voice', p.x, p.z, id);
+      return;
+    }
     if (this.state !== 'play' || !p.alive) return;
     switch (m.t) {
-      case 'st':
-        p.x = num(m.x); p.y = num(m.y); p.z = num(m.z); p.ry = num(m.r); p.a = num(m.a) | 0;
+      case 'st': {
+        const nx = num(m.x), nz = num(m.z);
+        const dt = this.time - p.stT;
+        if (dt > 0.02) {
+          const vx = (nx - p.x) / dt, vz = (nz - p.z) / dt;
+          if (Math.hypot(vx, vz) < 15) { p.vx = p.vx * 0.5 + vx * 0.5; p.vz = p.vz * 0.5 + vz * 0.5; }
+          p.stT = this.time;
+        }
+        p.x = nx; p.y = num(m.y); p.z = nz; p.ry = num(m.r); p.a = num(m.a) | 0;
+        p.l = m.l ? 1 : 0; p.ly = num(m.ly); p.lp = num(m.lp);
+        p.hidden = p.y > -0.1 && inCabin(this.world, p.x, p.z);
         break;
+      }
       case 'n':
-        if (CLIENT_NOISES.includes(m.k)) this.noise(m.k, num(m.x), num(m.z), id);
+        // kabinada yashiringan o'yinchining tovushi tashqariga chiqmaydi
+        if (CLIENT_NOISES.includes(m.k) && !p.hidden) this.noise(m.k, num(m.x), num(m.z), id);
         break;
       case 'pick': {
+        if (m.k === 'silver') {
+          const sk = this.world.secret.key;
+          if (this.silverOwner || this.secretOpen || Math.hypot(p.x - sk.x, p.z - sk.z) > 2.8) break;
+          this.silverOwner = id;
+          this.broadcast({ t: 'ev', e: 'silver', id, name: p.name });
+          break;
+        }
         const k = num(m.k) | 0;
         const key = this.world.keys[k];
         if (!key || this.keyOwner[k]) break;
@@ -393,6 +427,23 @@ export class Room {
         if (Math.hypot(p.x - pile.x, p.z - pile.z) > 2.8) break;
         this.pileTaken[i] = true;
         this.broadcast({ t: 'ev', e: 'pile', i, id });
+        break;
+      }
+      case 'pickbat': {
+        const i = num(m.i) | 0;
+        const b = this.world.batteries[i];
+        if (!b || this.batTaken[i] || Math.hypot(p.x - b.x, p.z - b.z) > 2.8) break;
+        this.batTaken[i] = true;
+        this.broadcast({ t: 'ev', e: 'bat', i, id });
+        break;
+      }
+      case 'xpick': {
+        const i = num(m.i) | 0;
+        const it = this.world.secret.items[i];
+        if (!it || !this.secretOpen || this.xTaken[i] || Math.hypot(p.x - it.x, p.z - it.z) > 2.4) break;
+        this.xTaken[i] = true;
+        if (it.t === 'amulet') p.amulet = true;
+        this.broadcast({ t: 'ev', e: 'xpick', i, id, name: p.name });
         break;
       }
       case 'throw':
@@ -439,21 +490,97 @@ export class Room {
     if (WATER_NOISES.includes(k) || k === 'stoneDry' || k === 'door') {
       this.broadcast({ t: 'ev', e: 'noise', k, x: r2(x), z: r2(z), id: by });
     }
-    for (const m of this.monsters) {
-      if (m.state === 'eat') continue;
-      if (Math.hypot(m.x - x, m.z - z) > r) continue;
-      m.target = { x, z };
+    // Aqlli monstrlar: o'yinchi qayoqqa ketayotganini taxmin qiladi va qurshab oladi
+    let px = x, pz = z;
+    const src = by && this.players.get(by);
+    if (src) {
+      px += Math.max(-4, Math.min(4, (src.vx || 0) * 0.7));
+      pz += Math.max(-4, Math.min(4, (src.vz || 0) * 0.7));
+    }
+    const hearers = this.monsters
+      .filter((m) => m.state !== 'eat' && Math.hypot(m.x - x, m.z - z) <= r)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    hearers.forEach((m, idx) => {
+      m.mem.push({ x, z });
+      if (m.mem.length > 6) m.mem.shift();
+      let tx = px, tz = pz;
+      if (idx > 0 && this.level >= 2) {
+        const side = idx % 2 === 1 ? 1 : -1;
+        let ax = px - m.x, az = pz - m.z;
+        const l = Math.hypot(ax, az) || 1;
+        ax /= l; az /= l;
+        tx = px - az * side * 5;
+        tz = pz + ax * side * 5;
+      }
+      m.target = { x: tx, z: tz };
       if (m.state === 'hunt') {
-        this.repath(m, x, z);
-      } else if (m.state === 'search') {
+        this.repath(m, tx, tz);
+      } else if (m.state === 'search' || m.state === 'lurk') {
         m.state = 'hunt';
-        this.repath(m, x, z);
+        this.repath(m, tx, tz);
       } else if (m.state !== 'alert') {
         m.t = m.state === 'sleep' ? 0.65 : 0.45;
         m.state = 'alert';
         this.broadcast({ t: 'ev', e: 'alert', m: m.i, x: r2(m.x), z: r2(m.z) });
       }
+    });
+  }
+
+  // Pistirma: oxirgi shovqinga eng yaqin platforma chetida jim kutadi
+  startLurk(m) {
+    const c = m.searchC;
+    let best = null, bd = 1e9;
+    this.world.platforms.forEach((p, i) => {
+      if (this.collapsed[i]) return;
+      const d = Math.hypot(p.x - c.x, p.z - c.z);
+      if (d < bd) { bd = d; best = p; }
+    });
+    if (!best || bd > 9) return false;
+    const ex = Math.max(best.x - best.w / 2, Math.min(best.x + best.w / 2, c.x));
+    const ez = Math.max(best.z - best.d / 2, Math.min(best.z + best.d / 2, c.z));
+    let nx = ex - best.x, nz = ez - best.z;
+    if (Math.abs(nx) / best.w > Math.abs(nz) / best.d) { nx = Math.sign(nx) || 1; nz = 0; } else { nz = Math.sign(nz) || 1; nx = 0; }
+    this.repath(m, ex + nx * 0.7, ez + nz * 0.7);
+    m.state = 'lurk';
+    m.t = 6 + this.level * 0.4;
+    m.lookAt = { x: best.x, z: best.z };
+    return true;
+  }
+
+  // O'yinchi platforma chetidan qanchalik uzoq (manfiy = chetdan tashqarida)
+  edgeDist(p) {
+    const i = platformAt(this.world, p.x, p.z, this.collapsed, 0.15);
+    if (i >= 0) {
+      const pl = this.world.platforms[i];
+      return Math.min(pl.w / 2 - Math.abs(p.x - pl.x), pl.d / 2 - Math.abs(p.z - pl.z));
     }
+    if (p.z >= C.START_EDGE) return p.z - C.START_EDGE;
+    if (p.z <= C.EXIT_EDGE) return C.EXIT_EDGE - p.z;
+    if (this.secretOpen && p.x < -C.HALL_X + 0.2) return -C.HALL_X - p.x;
+    return 9;
+  }
+
+  catchPlayer(m, p) {
+    m.state = 'eat';
+    m.t = 2.4;
+    m.ry = Math.atan2(p.x - m.x, p.z - m.z);
+    if (this.silverOwner === p.id) {
+      this.silverOwner = null;
+      this.broadcast({ t: 'ev', e: 'silverdrop' });
+    }
+    if (p.amulet) {
+      // tumor qutqaradi: o'yinchi boshlanish joyiga qaytadi
+      p.amulet = false;
+      const s = this.world.spawns[Math.floor(this.R() * 4)];
+      p.x = s.x; p.y = 0; p.z = s.z; p.vx = p.vz = 0;
+      m.t = 1.6;
+      this.broadcast({ t: 'ev', e: 'saved', id: p.id, name: p.name, x: s.x, z: s.z, m: m.i });
+      return;
+    }
+    p.alive = false;
+    p.caught = true;
+    this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i });
+    this.checkEnd();
   }
 
   repath(m, x, z) {
@@ -486,9 +613,13 @@ export class Room {
     const R = this.R;
     let pt;
     if (this.doorOpen && R() < 0.6) pt = this.nav.randomFree(R, (R() - 0.5) * 30, C.EXIT_EDGE + 9, 9);
-    else {
-      // tirik o'yinchilar atrofida aylanadi (ko'r, lekin his qiladi)
-      const alive = [...this.players.values()].filter((p) => p.alive);
+    else if (m.mem.length && R() < 0.45) {
+      // eslab qolgan shovqinli joylarni qayta tekshiradi
+      const q = m.mem[Math.floor(R() * m.mem.length)];
+      pt = this.nav.randomFree(R, q.x, q.z, 5);
+    } else {
+      // tirik o'yinchilar atrofida aylanadi (ko'r, lekin his qiladi). Kabinadagilarni sezmaydi.
+      const alive = [...this.players.values()].filter((p) => p.alive && !p.hidden);
       const p = alive.length && R() < 0.55 ? alive[Math.floor(R() * alive.length)] : null;
       pt = p
         ? this.nav.randomFree(R, p.x, p.z, 10)
@@ -533,10 +664,25 @@ export class Room {
         }
         m.t -= dt;
         if (m.t <= 0) {
+          if (this.R() < Math.min(0.7, 0.15 + 0.06 * this.level) && this.startLurk(m)) break;
           if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
           else { m.state = 'ret'; this.repath(m, m.home.x, m.home.z); }
         }
         break;
+      case 'lurk': {
+        const arrived = this.follow(m, dt);
+        target = arrived ? 0 : this.monWalk * 1.2;
+        if (arrived) {
+          const want = Math.atan2(m.lookAt.x - m.x, m.lookAt.z - m.z);
+          m.ry += Math.atan2(Math.sin(want - m.ry), Math.cos(want - m.ry)) * Math.min(1, dt * 3);
+          m.t -= dt;
+        }
+        if (m.t <= 0) {
+          if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
+          else { m.state = 'ret'; this.repath(m, m.home.x, m.home.z); }
+        }
+        break;
+      }
       case 'ret':
         target = this.monWalk;
         if (this.follow(m, dt)) { m.state = 'sleep'; m.ry = -Math.PI / 2; }
@@ -570,20 +716,21 @@ export class Room {
         m.stuckT = 0; m.lx = m.x; m.lz = m.z;
       }
     }
-    // Ushlash: faqat suvdagi o'yinchilar
-    if (m.state !== 'eat') {
+    // Ushlash: suvdagilar + (3-bosqichdan) platforma chetida turganlar. Kabinadagilarni topa olmaydi.
+    if (m.state !== 'eat' && m.state !== 'sleep' && m.state !== 'alert') {
+      const grab = (this.level >= 3 || this.diff === 2) && (m.state === 'hunt' || m.state === 'search' || m.state === 'lurk' || m.state === 'patrol');
       for (const p of this.players.values()) {
-        if (!p.alive || p.y > C.WATER_Y + 0.12) continue;
-        if (Math.hypot(p.x - m.x, p.z - m.z) < this.catchR) {
-          p.alive = false;
-          p.caught = true;
-          m.state = 'eat';
-          m.t = 2.4;
-          m.ry = Math.atan2(p.x - m.x, p.z - m.z);
-          this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i });
-          this.checkEnd();
-          break;
-        }
+        if (!p.alive || p.hidden) continue;
+        const d = Math.hypot(p.x - m.x, p.z - m.z);
+        let got = false;
+        if (p.y <= C.WATER_Y + 0.12) got = d < this.catchR;
+        else if (grab && d < 1.75 && p.y < 0.6) got = this.edgeDist(p) < 0.5;
+        if (got) { this.catchPlayer(m, p); break; }
+      }
+    } else if (m.state === 'sleep' || m.state === 'alert') {
+      // uyasiga suzib kelgan odamni baribir ushlaydi
+      for (const p of this.players.values()) {
+        if (p.alive && !p.hidden && p.y <= C.WATER_Y + 0.12 && Math.hypot(p.x - m.x, p.z - m.z) < this.catchR) { this.catchPlayer(m, p); break; }
       }
     }
   }
@@ -656,12 +803,23 @@ export class Room {
     }
     if (this.state !== 'play' && this.state !== 'ending' && this.state !== 'between') return;
     this.tickCracks(dt);
+    if (!this.secretOpen && this.silverOwner) {
+      const p = this.players.get(this.silverOwner);
+      const sz = this.world.secret.z;
+      if (p && p.alive && p.x < -C.HALL_X + 2.6 && Math.abs(p.z - sz) < 3) {
+        this.secretOpen = true;
+        this.world.secretOpen = true;
+        this.silverOwner = null;
+        this.broadcast({ t: 'ev', e: 'secret', id: p.id, name: p.name });
+        this.noise('gate', -C.HALL_X + 1, sz, null);
+      }
+    }
     for (const m of this.monsters) this.tickMonster(m, dt);
     const cr = [];
     for (let i = 0; i < this.crack.length; i++) if (this.crack[i] > 0.01) cr.push([i, r2(this.crack[i] / C.CRACK_TIME)]);
     this.broadcast({
       t: 's',
-      p: [...this.players.values()].map((p) => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.ry), p.caught ? 1 : p.escaped ? 2 : 0, p.a]),
+      p: [...this.players.values()].map((p) => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.ry), p.caught ? 1 : p.escaped ? 2 : 0, p.a, p.l ? 1 : 0, r2(p.ly || 0), r2(p.lp || 0), p.hidden ? 1 : 0]),
       m: this.monsters.map((m) => [r2(m.x), r2(m.z), r2(m.ry), MS[m.state], r2(m.spd)]),
       c: cr,
     });

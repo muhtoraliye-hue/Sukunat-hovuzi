@@ -52,8 +52,11 @@ export const NOISE = {
   stoneDry: 14, // tosh platformaga tushdi
   collapse: 60, // platforma cho'kdi
   door: 120,    // eshik ochildi
+  click: 5,     // fonarikni yoqish/o'chirish
+  voice: 16,    // ratsiyada gapirish
+  gate: 40,     // yashirin xona panjarasi ochildi
 };
-export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run'];
+export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run', 'click'];
 export const WATER_NOISES = ['splash', 'hop', 'wade', 'climb', 'stone', 'collapse'];
 
 export function rng(seed) {
@@ -160,7 +163,61 @@ export function generateWorld(seed, level = 1) {
     { x: C.LAIR_X + 1.4, z: C.LAIR_Z + 2.3 },
   ].slice(0, LV.monsters);
   const spawns = [-3, -1, 1, 3].map((x) => ({ x, z: 52 }));
-  return { seed, level: LV.L, platforms, keys, piles, pillars, monsters, spawns, lair: { x: C.LAIR_X, z: C.LAIR_Z } };
+
+  // 6) Fonarik batareyalari
+  const batteries = [];
+  const nb = 2 + Math.floor(LV.L / 3);
+  for (let k = 0; k < nb; k++) {
+    const cand = platforms.filter((p) => !used.has(p.i) && !p.cracked && p.r >= 1 && p.r <= C.ROWS - 2);
+    if (!cand.length) break;
+    const p = cand[Math.floor(R() * cand.length)];
+    used.add(p.i);
+    batteries.push({ x: p.x + (R() - 0.5) * 0.8, z: p.z + (R() - 0.5) * 0.8, pi: p.i });
+  }
+
+  // 7) Yashirinish kabinalari (ichida jim turgan odamni monstr sezmaydi)
+  const cabins = [];
+  const nc = 3 + Math.floor(LV.L / 3);
+  for (let k = 0; k < nc; k++) {
+    const cand = platforms.filter((p) => !used.has(p.i) && !p.cracked && !p.path && Math.min(p.w, p.d) >= 2.7 && p.r >= 1 && p.r <= C.ROWS - 2);
+    if (!cand.length) break;
+    const p = cand[Math.floor(R() * cand.length)];
+    used.add(p.i);
+    cabins.push({ x: p.x, z: p.z, rot: Math.floor(R() * 4), pi: p.i });
+  }
+  const solids = [];
+  for (const c of cabins) {
+    const a = (c.rot * Math.PI) / 2, cs = Math.round(Math.cos(a)), sn = Math.round(Math.sin(a));
+    for (const [lx, lz, hw, hd] of [[0, -0.62, 0.68, 0.06], [-0.62, 0, 0.06, 0.68], [0.62, 0, 0.06, 0.68]]) {
+      const swap = c.rot % 2 === 1;
+      solids.push({ x: c.x + lx * cs + lz * sn, z: c.z - lx * sn + lz * cs, hw: swap ? hd : hw, hd: swap ? hw : hd });
+    }
+  }
+
+  // 8) Yashirin xona: chap devordagi arkalardan biri, kumush kalit bilan ochiladi
+  const alcoves = [rowZ(3), rowZ(8), rowZ(13), rowZ(18)];
+  const sz = alcoves[Math.floor(R() * alcoves.length)];
+  let kc = platforms.filter((p) => !used.has(p.i) && !p.cracked && p.r >= 2 && p.r <= C.ROWS - 3 && Math.abs(p.z - sz) > 15);
+  if (!kc.length) kc = platforms.filter((p) => !used.has(p.i) && !p.cracked);
+  const kp = kc[Math.floor(R() * kc.length)];
+  used.add(kp.i);
+  const SX = -C.HALL_X - 1.5;
+  const secret = {
+    z: sz,
+    key: { x: kp.x, z: kp.z, pi: kp.i },
+    items: [
+      { t: 'bat', x: SX - 0.7, z: sz - 1.5 },
+      { t: 'bat', x: SX - 0.7, z: sz + 1.5 },
+      { t: 'stone', x: SX + 0.6, z: sz - 1.6 },
+      { t: 'stone', x: SX + 0.6, z: sz + 1.6 },
+      { t: 'amulet', x: SX - 0.9, z: sz },
+    ],
+  };
+
+  return {
+    seed, level: LV.L, platforms, keys, piles, pillars, monsters, spawns, batteries, cabins, solids, secret, alcoves,
+    secretOpen: false, lair: { x: C.LAIR_X, z: C.LAIR_Z },
+  };
 }
 
 export function isDryFloor(x, z) {
@@ -177,14 +234,24 @@ export function platformAt(world, x, z, collapsed, margin = 0.15) {
   return -1;
 }
 
+export function inCabin(world, x, z) {
+  for (const c of world.cabins || []) if (Math.abs(x - c.x) < 0.5 && Math.abs(z - c.z) < 0.5) return true;
+  return false;
+}
+
+export function inSecretRoom(world, x, z) {
+  return !!world.secretOpen && x < -C.HALL_X + 0.15 && Math.abs(z - world.secret.z) <= 2.4;
+}
+
 // Oyoq ostidagi qattiq yuza balandligi
 export function groundAt(world, x, z, collapsed) {
   if (x <= C.HALL_X && isDryFloor(x, z)) return 0;
+  if (inSecretRoom(world, x, z)) return 0;
   return platformAt(world, x, z, collapsed) >= 0 ? 0 : C.POOL_Y;
 }
 
 // Doirani (x,z,r) devorlar, ustunlar va (walls=true bo'lsa) platforma yon tomonlaridan itarib chiqaradi
-export function collideXZ(world, x, z, r, collapsed, walls) {
+export function collideXZ(world, x, z, r, collapsed, walls, top = false) {
   const lz = world.lair.z;
   const band = C.TUNNEL_HALF - r;
   // Zal chegaralari + monstr tunneli
@@ -197,7 +264,15 @@ export function collideXZ(world, x, z, r, collapsed, walls) {
     }
     if (x > C.TUNNEL_END - r) x = C.TUNNEL_END - r;
   }
-  if (x < -C.HALL_X + r) x = -C.HALL_X + r;
+  if (x < -C.HALL_X + r) {
+    const sec = world.secretOpen && !walls ? world.secret : null;
+    if (sec && Math.abs(z - sec.z) <= 2.35 - r) {
+      if (x < -C.HALL_X - 2.9 + r) x = -C.HALL_X - 2.9 + r; // yashirin xona ichida
+    } else if (sec && x < -C.HALL_X) {
+      z = Math.max(sec.z - 2.35 + r, Math.min(sec.z + 2.35 - r, z));
+      if (x < -C.HALL_X - 2.9 + r) x = -C.HALL_X - 2.9 + r;
+    } else x = -C.HALL_X + r;
+  }
   if (z > C.Z_START - r) z = C.Z_START - r;
   if (z < C.Z_END + r) z = C.Z_END + r;
   // Ustunlar
@@ -209,6 +284,17 @@ export function collideXZ(world, x, z, r, collapsed, walls) {
       const d = Math.sqrt(d2) || 0.0001;
       x = p.x + (dx / d) * rr;
       z = p.z + (dz / d) * rr;
+    }
+  }
+  if (top && world.solids) {
+    for (const b of world.solids) {
+      const hx = b.hw + r, hz = b.hd + r;
+      const dx = x - b.x, dz = z - b.z;
+      if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
+        const px = hx - Math.abs(dx), pz = hz - Math.abs(dz);
+        if (px < pz) x = b.x + (dx >= 0 ? hx : -hx);
+        else z = b.z + (dz >= 0 ? hz : -hz);
+      }
     }
   }
   if (walls) {

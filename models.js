@@ -147,12 +147,24 @@ export function makeMonster() {
   const skull = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 12), skin);
   skull.scale.set(0.8, 0.82, 1.35);
   head.add(skull);
-  // ko'z o'rnida — chuqur, bitib ketgan teri (ko'r)
+  // ko'zlar: qorong'ida qizil yonib turadi (lekin ko'rmaydi — faqat eshitadi)
+  _redGlow ||= glowTexture('255,40,20');
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2a14, transparent: true, opacity: 1, fog: false });
+  const eyeGlowMat = new THREE.SpriteMaterial({ map: _redGlow, color: 0xff3018, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 1, fog: false });
+  const eyeGlows = [];
   for (const sx of [-1, 1]) {
     const pit = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), M({ color: 0x0c0c0a, roughness: 1 }));
-    pit.scale.set(1.5, 0.45, 0.5);
+    pit.scale.set(1.5, 0.6, 0.5);
     pit.position.set(sx * 0.1, 0.08, 0.27);
     head.add(pit);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 6), eyeMat);
+    eye.position.set(sx * 0.1, 0.085, 0.295);
+    head.add(eye);
+    const gl = new THREE.Sprite(eyeGlowMat);
+    gl.position.set(sx * 0.1, 0.085, 0.33);
+    gl.scale.set(0.42, 0.42, 1);
+    head.add(gl);
+    eyeGlows.push(gl);
   }
   const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 8), mouthM);
   mouth.scale.set(0.95, 0.5, 0.85);
@@ -213,7 +225,7 @@ export function makeMonster() {
   FL.b = [-0.55, 0.5, 0]; FR.b = [-0.55, 0.5, Math.PI];
   HL.b = [-0.6, 1.1, Math.PI]; HR.b = [-0.6, 1.1, 0];
   body.add(FL.upper, FR.upper, HL.upper, HR.upper);
-  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8 };
+  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8, eyeMat, eyeGlowMat, eyeGlows };
   g.scale.setScalar(1.3);
   return g;
 }
@@ -243,7 +255,9 @@ export function poseMonster(m, t, phase, spd, s) {
     case 4: nx = 0.3; hy = Math.sin(t * 0.7) * 0.3; jaw = 0.05; break;
     case 5: nx = 0.18 + Math.sin(t * 1.3) * 0.1; hy = Math.sin(t * 0.9) * 0.55; hz = Math.sin(t * 0.6) * 0.25; jaw = 0.18; break;
     case 6: nx = 0.75; jaw = 0.3 + Math.abs(Math.sin(t * 10)) * 0.65; hz = Math.sin(t * 13) * 0.1; break;
+    case 7: nx = 0.45; hy = Math.sin(t * 0.35) * 0.25; hz = 0.3; jaw = 0.0; break; // pistirma: qimirlamay kutadi
   }
+  if (s === 7) u.body.position.y -= 0.28;
   u.neck.rotation.x += (nx - u.neck.rotation.x) * 0.15;
   u.head.rotation.y += (hy - u.head.rotation.y) * 0.15;
   u.head.rotation.z += (hz - u.head.rotation.z) * 0.25;
@@ -251,7 +265,7 @@ export function poseMonster(m, t, phase, spd, s) {
 }
 
 // ---------- Kalit ----------
-let _glow;
+let _glow, _redGlow;
 export function makeKey() {
   _glow ||= glowTexture('255,190,70');
   const g = new THREE.Group();
@@ -265,9 +279,103 @@ export function makeKey() {
   const t2 = t1.clone();
   t2.position.y = -0.14;
   g.add(ring, shaft, t1, t2);
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0.85 }));
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85 }));
   glow.scale.set(1.5, 1.5, 1);
   g.add(glow);
+  return g;
+}
+
+// Kumush kalit (yashirin xona uchun)
+let _silverGlow;
+export function makeSilverKey() {
+  _silverGlow ||= glowTexture('150,220,255');
+  const g = makeKey();
+  const silver = M({ color: 0xdfe8f0, emissive: 0x6fa8d0, emissiveIntensity: 0.6, metalness: 0.9, roughness: 0.2 });
+  g.traverse((o) => { if (o.isMesh) o.material = silver; if (o.isSprite) { o.material = o.material.clone(); o.material.map = _silverGlow; } });
+  g.scale.setScalar(1.15);
+  return g;
+}
+
+// Fonarik batareyasi
+let _greenGlow;
+export function makeBattery() {
+  _greenGlow ||= glowTexture('120,255,140');
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.32, 12), M({ color: 0x1b1d1a, roughness: 0.5 }));
+  body.position.y = 0.2;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.093, 0.093, 0.12, 12), M({ color: 0x4fd18a, emissive: 0x2a8a50, emissiveIntensity: 0.6 }));
+  band.position.y = 0.26;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8), M({ color: 0xc9c9c9, metalness: 0.8, roughness: 0.3 }));
+  cap.position.y = 0.38;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _greenGlow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 }));
+  glow.scale.set(0.9, 0.9, 1);
+  glow.position.y = 0.25;
+  g.add(body, band, cap, glow);
+  return g;
+}
+
+// Tumor (bir marta qutqaradi)
+let _blueGlow;
+export function makeAmulet() {
+  _blueGlow ||= glowTexture('80,150,255');
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.05, 10, 24), M({ color: 0x1f4fd0, emissive: 0x1a3aa0, emissiveIntensity: 0.8, roughness: 0.3 }));
+  const white = new THREE.Mesh(new THREE.CircleGeometry(0.12, 20), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  const iris = new THREE.Mesh(new THREE.CircleGeometry(0.06, 16), new THREE.MeshBasicMaterial({ color: 0x3a7bff }));
+  const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.028, 12), new THREE.MeshBasicMaterial({ color: 0x05070f }));
+  white.position.z = 0.01; iris.position.z = 0.012; pupil.position.z = 0.014;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _blueGlow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 }));
+  glow.scale.set(1.1, 1.1, 1);
+  g.add(ring, white, iris, pupil, glow);
+  g.position.y = 0.9;
+  const wrap = new THREE.Group();
+  wrap.add(g);
+  wrap.userData.spin = g;
+  return wrap;
+}
+
+// Yashirinish kabinasi (ochiq tomoni +z, chap yarmida parda)
+export function makeCabin(wallMat) {
+  const g = new THREE.Group();
+  const H = 2.15;
+  const parts = [[0, -0.62, 1.36, 0.12], [-0.62, 0, 0.12, 1.36], [0.62, 0, 0.12, 1.36]];
+  for (const [x, z, w, d] of parts) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), wallMat);
+    m.position.set(x, H / 2, z);
+    g.add(m);
+  }
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.4), wallMat);
+  roof.position.y = H;
+  g.add(roof);
+  const curtain = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.9), M({ color: 0x41505a, roughness: 0.95, side: THREE.DoubleSide }));
+  curtain.position.set(-0.3, 1.0, 0.6);
+  g.add(curtain);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.3, 6), M({ color: 0x777777, metalness: 0.7 }));
+  rod.rotation.z = Math.PI / 2;
+  rod.position.set(0, 1.98, 0.6);
+  g.add(rod);
+  g.userData.curtain = curtain;
+  return g;
+}
+
+// Yashirin xona panjarasi
+export function makeGate(width, height) {
+  const g = new THREE.Group();
+  const mat = M({ color: 0x2b2a27, metalness: 0.75, roughness: 0.45 });
+  const n = 11;
+  for (let i = 0; i < n; i++) {
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, height, 8), mat);
+    bar.position.set(0, height / 2, -width / 2 + (i + 0.5) * (width / n));
+    g.add(bar);
+  }
+  for (const y of [0.4, height - 0.3]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, width), mat);
+    rail.position.y = y;
+    g.add(rail);
+  }
+  const lock = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.3), M({ color: 0xb8c4cc, metalness: 0.9, roughness: 0.25, emissive: 0x3a6a8a, emissiveIntensity: 0.5 }));
+  lock.position.set(0.08, 1.6, 0);
+  g.add(lock);
   return g;
 }
 

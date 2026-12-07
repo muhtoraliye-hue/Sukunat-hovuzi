@@ -24,6 +24,8 @@
   <button class="tbtn small" id="b-cam" data-act="cam">👁</button>
   <button class="tbtn small hidden" id="b-next" data-act="next">▶</button>
   <button class="tbtn small" id="b-sig" data-act="sigmenu" aria-label="Signal">💬</button>
+  <button class="tbtn small" id="b-light" data-act="light" aria-label="Fonarik">🔦</button>
+  <button class="tbtn small" id="b-talk" data-hold="talk" aria-label="Ratsiya">🎙</button>
   <div id="sig-menu" class="hidden">
     <button class="sbtn" data-sig="0">👉 Bu yoqqa!</button>
     <button class="sbtn danger" data-sig="1">👹 Monstr bor!</button>
@@ -38,14 +40,22 @@
     <button id="b-exit" class="ibtn" aria-label="Chiqish">✕</button>
     <div class="chip">🔑 <b id="h-keys">0/3</b></div>
     <div class="chip">🪨 <b id="h-stones">3</b></div>
-    <div id="noise"><span>SHOVQIN</span><div class="bar"><i id="noise-fill"></i></div></div>
+    <div class="chip mini hidden" id="c-silver" title="Kumush kalit">🗝</div>
+    <div class="chip mini hidden" id="c-amulet" title="Tumor">🧿</div>
+    <div class="meters">
+      <div id="noise"><span>SHOVQIN</span><div class="bar"><i id="noise-fill"></i></div></div>
+      <div id="bat"><span>FONARIK <b id="h-bat">100%</b></span><div class="bar"><i id="bat-fill"></i></div></div>
+    </div>
   </div>
   <div id="h-players"></div>
   <div id="toasts"></div>
   <div id="banner"><h2></h2><p></p></div>
   <div id="spec" class="hidden">👁 Kuzatilmoqda: <b id="spec-name"></b> <span id="spec-hint"></span></div>
   <div id="aim"></div>
-  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera · 1–4 — signal</div>
+  <div id="hidden">🫥 YASHIRINDINGIZ · jim turing</div>
+  <div id="edgewarn">⚠ CHETDAN UZOQLASHING!</div>
+  <div id="talkind">🎙 Gapiring... <b id="talk-left">4.0</b></div>
+  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera · F — fonarik · V (bosib turing) — ratsiya · 1–4 — signal</div>
 </div>
 
 <!-- Menyu -->
@@ -70,7 +80,12 @@
       <summary>Qanday o'ynaladi?</summary>
       <ul>
         <li>💧 Katta hovuz. Suv sayoz, lekin unga <b>tegsangiz</b> — monstrlar eshitadi.</li>
-        <li>👹 2 ta monstr <b>ko'r</b>. Ular faqat tovushga yuguradi — shamoldek tez.</li>
+        <li>👹 2 ta monstr <b>ko'r</b>. Ular faqat tovushga yuguradi — shamoldek tez. Qorong'ida faqat <b>qizil ko'zlari</b> ko'rinadi.</li>
+        <li>🔦 Zal qorong'i — fonarik bilan yuring. Batareya kamayib boradi: platformalarda 🔋 batareya bor.</li>
+        <li>🚪 Platformalardagi kabinalarga kirsangiz — <b>yashirinasiz</b>: monstr sizni eshitmaydi va ushlamaydi.</li>
+        <li>🗝 Kumush kalitni topib, chap devordagi panjarali <b>yashirin xonani</b> oching: ichida batareya, tosh va 🧿 tumor (bir marta qutqaradi).</li>
+        <li>🧠 Monstrlar aqlli: siz qayerga yugurayotganingizni taxmin qiladi, bir-birini aylanib o'tadi, platforma chetida pistirma qo'yadi.</li>
+        <li>🎙 Ratsiya: tugmani bosib turib gapiring — do'stlaringiz eshitadi. Lekin yaqindagi monstr ham!</li>
         <li>⬆️ Platformadan platformaga sakrang. Suvga tushsangiz — darhol yaqin platformaga chiqing (<b>CHIQ</b> tugmasi).</li>
         <li>💀 Suvda qolib ketsangiz — ushlanasiz. Keyin do'stlaringizni kuzatasiz.</li>
         <li>🔑 Kalitlarni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>

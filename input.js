@@ -7,8 +7,10 @@ export class Input {
     this.enabled = false;
     this.lookDX = 0;
     this.lookDY = 0;
-    this.flags = { jump: false, throw: false, cam: false, next: false };
+    this.flags = { jump: false, throw: false, cam: false, next: false, light: false };
     this.sig = -1;
+    this.talk = false;      // ratsiya tugmasi bosib turilibdi
+    this.holdId = null;
     this.keys = new Set();
     this.touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     this.joyId = null;
@@ -47,6 +49,8 @@ export class Input {
     this.lookDX = this.lookDY = 0;
     for (const k in this.flags) this.flags[k] = false;
     this.sig = -1;
+    this.talk = false;
+    this.holdId = null;
     this.sigMenu(false);
     this.keys.clear();
     this.joyId = this.lookId = null;
@@ -65,7 +69,9 @@ export class Input {
       if (!this.enabled || e.target.tagName === 'INPUT') return;
       this.keys.add(e.code);
       if (e.code === 'Space') { this.flags.jump = true; e.preventDefault(); }
-      if (e.code === 'KeyE' || e.code === 'KeyF') this.flags.throw = true;
+      if (e.code === 'KeyE' || e.code === 'KeyQ') this.flags.throw = true;
+      if (e.code === 'KeyF' && !e.repeat) this.flags.light = true;
+      if (e.code === 'KeyV') this.talk = true;
       if (e.code === 'KeyC' || e.code === 'KeyV') this.flags.cam = true;
       if (e.code === 'Tab') { this.flags.next = true; e.preventDefault(); }
       if (/^Digit[1-4]$/.test(e.code)) this.sig = Number(e.code.slice(5)) - 1;
@@ -73,6 +79,7 @@ export class Input {
     });
     addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
+      if (e.code === 'KeyV') this.talk = false;
       kb();
     });
     addEventListener('blur', () => { this.keys.clear(); kb(); });
@@ -110,6 +117,15 @@ export class Input {
         e.preventDefault();
         this.sig = Number(sb.dataset.sig);
         this.sigMenu(false);
+        return;
+      }
+      const hold = e.target.closest('[data-hold]');
+      if (hold) {
+        e.preventDefault();
+        this.talk = true;
+        this.holdId = e.pointerId;
+        hold.classList.add('down');
+        try { layer.setPointerCapture(e.pointerId); } catch {}
         return;
       }
       const btn = e.target.closest('[data-act]');
@@ -156,6 +172,11 @@ export class Input {
       }
     });
     const up = (e) => {
+      if (e.pointerId === this.holdId) {
+        this.talk = false;
+        this.holdId = null;
+        document.querySelectorAll('[data-hold].down').forEach((b) => b.classList.remove('down'));
+      }
       if (e.pointerId === this.joyId) {
         this.joyId = null;
         this.move.x = this.move.y = 0;

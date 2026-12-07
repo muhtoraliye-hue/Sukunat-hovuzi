@@ -4,6 +4,7 @@ import { Game } from './game.js';
 import { OnlineConn, LocalConn } from './net.js';
 import { Sfx } from './audio.js';
 import { Input } from './input.js';
+import { Voice } from './voice.js';
 import { SERVER_URL } from './config.js';
 
 const $ = (s) => document.querySelector(s);
@@ -12,6 +13,7 @@ const tg = window.Telegram?.WebApp?.initData !== undefined ? window.Telegram.Web
 const inTelegram = !!(tg && tg.initData);
 
 const sfx = new Sfx();
+const voice = new Voice(sfx);
 const canvas = $('#c');
 const input = new Input(canvas);
 if (input.touch) document.body.classList.add('touch');
@@ -139,6 +141,25 @@ const hud = {
     void v.offsetWidth;
     v.classList.add('beat');
   },
+  setBattery(pct, on) {
+    const v = Math.ceil(pct);
+    const key = v + '|' + on;
+    if (key === this._bat) return;
+    this._bat = key;
+    $('#h-bat').textContent = v + '%';
+    $('#bat-fill').style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
+    $('#bat').classList.toggle('low', pct < 20);
+    $('#b-light').classList.toggle('off', !on);
+  },
+  setSilver(v) { $('#c-silver').classList.toggle('hidden', !v); },
+  setAmulet(v) { $('#c-amulet').classList.toggle('hidden', !v); },
+  setHidden(v) { $('#hidden').classList.toggle('on', !!v); },
+  setEdge(v) { $('#edgewarn').classList.toggle('on', !!v); },
+  setTalk(on, left = 0) {
+    $('#talkind').classList.toggle('on', !!on);
+    $('#b-talk').classList.toggle('rec', !!on);
+    if (on) $('#talk-left').textContent = left.toFixed(1);
+  },
   setClimb(b) {
     if (b === this._climb) return;
     this._climb = b;
@@ -155,6 +176,7 @@ const hud = {
     $('#b-next').classList.toggle('hidden', !(name && multi));
     $('#b-throw').classList.toggle('hidden', !!name);
     $('#b-jump').classList.toggle('hidden', !!name);
+    $('#b-light').classList.toggle('hidden', !!name);
   },
   flash(kind) {
     const f = $('#flash');
@@ -163,19 +185,26 @@ const hud = {
     f.className = 'on ' + kind;
   },
   reset() {
-    this._climb = null; this._noise = -1; this._danger = -1; this._spec = undefined;
+    this._climb = null; this._noise = -1; this._danger = -1; this._spec = undefined; this._bat = '';
     $('#toasts').innerHTML = '';
     this.banner(null);
     this.setSpectate(null, false);
     this.setClimb(false);
     this.setNoise(0);
     this.setDanger(0);
+    this.setBattery(100, true);
+    this.setSilver(false);
+    this.setAmulet(false);
+    this.setHidden(false);
+    this.setEdge(false);
+    this.setTalk(false);
   },
 };
 
 // ---------- Ekranlar ----------
 function show(name) {
   screen = name;
+  if (name === 'menu') voice.release();
   for (const id of ['menu', 'lobby', 'end']) $('#' + id).classList.toggle('hidden', id !== name);
   const ing = name === 'game';
   document.body.classList.toggle('ingame', ing);
@@ -354,6 +383,9 @@ function onMsg(m) {
       room = null;
       show('menu');
       break;
+    case 'voice':
+      game?.onVoice(m);
+      break;
     default:
       game?.onMessage(m);
   }
@@ -375,7 +407,8 @@ function beginGame(m, resumed = false) {
   input.enabled = true;
   sfx.unlock();
   sfx.ambience(true);
-  game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic });
+  document.body.classList.toggle('solo', !conn?.online);
+  game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic, voice });
   if (!resumed) {
     const L = m.level || 1, nk = game.world.keys.length, dn = DIFF_NAMES[m.diff ?? 1];
     if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${dn} · ${nk} ta kalitni toping`, 'intro');

@@ -80,6 +80,56 @@ export class Sfx {
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
   }
 
+  // Ratsiya shitirlashi (gapirish boshi/oxirida)
+  radio(vol = 0.25) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const n = this._noise();
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2500;
+    bp.Q.value = 0.7;
+    const g = ctx.createGain();
+    this._env(g, t, 0.005, vol, 0.14);
+    n.connect(bp).connect(g).connect(this.master);
+    n.start(t);
+    n.stop(t + 0.16);
+  }
+
+  // Do'stning ovozi — ratsiya kabi (tor chastota, biroz buzilgan)
+  playVoice(buf, vol = 1, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 320;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 3300;
+    const ws = ctx.createWaveShaper();
+    const c = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const x = (i / 255) * 2 - 1; c[i] = Math.tanh(x * 2.2); }
+    ws.curve = c;
+    src.connect(hp).connect(lp).connect(ws).connect(this._out(vol * 1.3, pan, 0.12));
+    src.start();
+  }
+
+  // Fonarik tugmasi
+  flashClick() {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = 1800;
+    const g = ctx.createGain();
+    this._env(g, t, 0.001, 0.05, 0.03);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.04);
+  }
+
   // Jamoa signali: yumshoq "ding" (xavf bo'lsa pastroq)
   ping(danger = false) {
     if (!this.ok) return;

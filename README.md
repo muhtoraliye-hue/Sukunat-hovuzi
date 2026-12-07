@@ -27,6 +27,11 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 🏁 10 bosqich | Kimdir eshikdan chiqsa — keyingi bosqich (ushlanganlar ham qaytadi). Har bosqichda monstrlar tezroq va ko'proq (2→4), kalitlar ko'proq (3→5), platformalar kamroq, tuman quyuqroq. 10-bosqichdan o'tsangiz — "Nurli yo'l" finali |
 | 😈 Qiyinlik | Oson / Odatiy / Dahshat — monstr tezligi (×0.8 / ×1 / ×1.3) va eshitishi. Host lobbida tanlaydi |
 | 🔊 Ovozlar | Aks-sadoli tomchilar, monstrlarning nafasi (uyquda xurrak), `monster.mp3` — qichqiriq (o'z ovozingizni shu nom bilan almashtiring) |
+| 🔦 Qorong'i zal | Faqat fonarik yoritgan joy ko'rinadi, monstrlarning ko'zlari qizil yonadi. Batareya kamayib boradi — platformalarda 🔋 batareya (+45%) bor. Chiroqlar ba'zan bir lahzaga yonib o'chadi |
+| 🫥 Yashirinish | Platformalardagi kabinaga kirsangiz monstrlar sizni eshitmaydi va ushlamaydi |
+| 🧠 Aqlli monstrlar | Qayoqqa yugurayotganingizni taxmin qiladi, ikkinchisi aylanib o'tadi, shovqinli joylarni eslab qoladi, platforma chetida pistirma qo'yadi. 3-bosqichdan (yoki Dahshat'da) platforma chetida turganni ham tortib oladi |
+| 🗝 Yashirin xona | Kumush kalitni topib, chap devordagi panjarali arkaga suv orqali boring — panjara ochiladi. Ichida 2 batareya, toshlar va 🧿 tumor (ushlanganda bir marta qutqaradi) |
+| 🎙 Ratsiya | Tugmani bosib turib gapiring (4 soniyagacha) — do'stlar eshitadi. Lekin 16 m ichidagi monstr ham eshitadi! |
 | 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
 
 ## Fayllar
@@ -40,6 +45,7 @@ Hamma fayl bitta papkada (telefondan GitHub'ga bir martada yuklash oson bo'lishi
 | `index.html`, `style.css`, `main.js` | Menyu, lobbi, Telegram integratsiyasi |
 | `game.js`, `models.js`, `textures.js` | 3D sahna (Three.js), o'yinchi, monstr, effektlar |
 | `audio.js`, `input.js`, `net.js`, `config.js` | Ovozlar, boshqaruv, aloqa, server manzili |
+| `voice.js` | Ratsiya: mikrofondan yozib, do'stlarga yuborish |
 | `world.js`, `room.js` | Server ham, brauzer ham ishlatadi: xarita, sozlamalar, monstrlar AI |
 
 ## 1. Kompyuterda sinab ko'rish
@@ -88,10 +94,10 @@ taxminan 50 soniya kutadi. Bot xabari ham serverni uyg'otadi.
 ## Boshqaruv
 
 **Telefon:** chap tomonda barmoq bilan surish = joystik (oz sursangiz jim yurasiz, yashil;
-oxirigacha = yugurish, to'q sariq). O'ng tomonda surish = qarash. **SAKRA / CHIQ**, 🪨 tosh, 👁 kamera.
+oxirigacha = yugurish, to'q sariq). O'ng tomonda surish = qarash. **SAKRA / CHIQ**, 🪨 tosh, 👁 kamera, 🔦 fonarik, 🎙 ratsiya (bosib turing).
 
 **Kompyuter:** WASD, sichqoncha (ekranni bosing), Space = sakrash/chiqish, Shift = jim yurish,
-E = tosh, C = kamera (1-shaxs / 3-shaxs).
+E = tosh, C = kamera (1-shaxs / 3-shaxs), F = fonarik, V (bosib turing) = ratsiya.
 
 ## Sozlash
 
