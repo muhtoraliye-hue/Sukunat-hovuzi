@@ -1,37 +1,23 @@
 // Telegram bot: /start -> "O'ynash" tugmasi (Mini App). BOT_TOKEN bo'lmasa o'chiq.
 // Render'da webhook ishlatiladi (bot xabari serverni uyqudan uyg'otadi).
 import crypto from 'node:crypto';
-import dns from 'node:dns';
 
-// Ba'zi serverlarda IPv6 ishlamaydi — avval IPv4 ni sinaymiz ("fetch failed" xatosining asosiy sababi)
-try { dns.setDefaultResultOrder('ipv4first'); } catch {}
+export const bot = { username: '', hookPath: '', secret: '' };
 
-const TOKEN = (process.env.BOT_TOKEN || '').trim();
-const APP_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
-const APP_NAME = (process.env.APP_NAME || '').trim(); // BotFather /newapp qisqa nomi (ixtiyoriy)
+const TOKEN = process.env.BOT_TOKEN || '';
+const APP_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+const APP_NAME = process.env.APP_NAME || ''; // BotFather /newapp qisqa nomi (ixtiyoriy)
 
-// Webhook manzili va maxfiy kalit tokendan hisoblanadi: har qayta ishga tushganda bir xil bo'ladi,
-// shuning uchun Telegram bilan aloqa bir marta uzilsa ham bot ishlashda davom etadi.
-const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
-export const bot = {
-  username: (process.env.BOT_USERNAME || '').trim(),
-  hookPath: TOKEN && APP_URL ? '/tg-hook/' + hash('path' + TOKEN).slice(0, 24) : '',
-  secret: TOKEN ? hash('secret' + TOKEN).slice(0, 48) : '',
-};
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function api(method, body, timeoutMs = 15000) {
+async function api(method, body) {
   const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body || {}),
-    signal: AbortSignal.timeout(timeoutMs),
   });
   return r.json();
 }
 
-const why = (e) => [e?.message, e?.cause?.code || e?.cause?.message].filter(Boolean).join(' / ');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function gameUrl(room) {
   return room ? `${APP_URL}/?room=${room}` : `${APP_URL}/`;
@@ -41,39 +27,17 @@ export async function handleUpdate(u) {
   const msg = u.message;
   if (!msg || typeof msg.text !== 'string') return;
   const [cmd, payload] = msg.text.trim().split(/\s+/);
-  const base = cmd.split('@')[0];
-  if (base !== '/start' && base !== '/play') return;
+  if (cmd !== '/start' && cmd !== '/play' && cmd !== '/start@' + bot.username) return;
   const room = /^[A-Z]{4}$/.test(payload || '') ? payload : '';
   const text = room
     ? `🕯 Do'sting seni <b>${room}</b> xonasiga chaqiryapti.\n\nUlar ko'r... lekin hammasini eshitadi. Suvga tegma.`
     : "🕯 <b>SUKUNAT</b> — 1-4 kishilik horror o'yin.\n\nKatta hovuz. Ko'r monstrlar. Ular faqat <b>suv tovushini</b> eshitadi.\nPlatformadan platformaga sakra, 3 ta kalitni top va chiqib ket.\n\nSuvga tushib ketsang — tezda chiq. Ular shamoldek tez.";
-  for (let i = 0; i < 3; i++) {
-    try {
-      await api('sendMessage', {
-        chat_id: msg.chat.id,
-        text,
-        parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [[{ text: "🎮 O'ynash", web_app: { url: gameUrl(room) } }]] },
-      });
-      return;
-    } catch (e) {
-      console.log('[bot] javob yuborilmadi:', why(e));
-      await sleep(1500);
-    }
-  }
-}
-
-async function setup() {
-  const me = await api('getMe');
-  if (!me.ok) throw new Error('Token xato: ' + me.description);
-  bot.username = me.result.username;
-  console.log('[bot] @' + bot.username);
-  await api('setMyCommands', { commands: [{ command: 'start', description: "O'yinni ochish" }] });
-  if (!APP_URL) return false;
-  await api('setChatMenuButton', { menu_button: { type: 'web_app', text: "O'ynash", web_app: { url: gameUrl('') } } });
-  const r = await api('setWebhook', { url: APP_URL + bot.hookPath, secret_token: bot.secret, allowed_updates: ['message'] });
-  console.log('[bot] webhook:', r.ok ? 'OK' : r.description);
-  return true;
+  await api('sendMessage', {
+    chat_id: msg.chat.id,
+    text,
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: [[{ text: "🎮 O'ynash", web_app: { url: gameUrl(room) } }]] },
+  });
 }
 
 export async function startBot() {
@@ -81,39 +45,45 @@ export async function startBot() {
     console.log("[bot] BOT_TOKEN yo'q — bot o'chirilgan (o'yin baribir ishlaydi)");
     return;
   }
-  // Telegram'ga ulanguncha qayta-qayta urinadi (5s, 10s, 20s ... ko'pi bilan 2 daqiqa oraliq)
-  let wait = 5000;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const hooked = await setup();
-      if (hooked) return;
-      break; // APP_URL yo'q — pastda polling
-    } catch (e) {
-      const msg = why(e);
-      console.log(`[bot] xato (${attempt}-urinish): ${msg} — ${wait / 1000}s dan keyin yana`);
-      if (msg.startsWith('Token xato')) wait = Math.max(wait, 60000);
-      await sleep(wait);
-      wait = Math.min(wait * 2, 120000);
+  try {
+    const me = await api('getMe');
+    if (!me.ok) throw new Error(me.description);
+    bot.username = me.result.username;
+    console.log('[bot] @' + bot.username);
+    await api('setMyCommands', { commands: [{ command: 'start', description: "O'yinni ochish" }] });
+    if (APP_URL) {
+      await api('setChatMenuButton', { menu_button: { type: 'web_app', text: "O'ynash", web_app: { url: gameUrl('') } } });
+      bot.secret = crypto.randomBytes(16).toString('hex');
+      bot.hookPath = '/tg-hook/' + crypto.createHash('sha256').update(TOKEN).digest('hex').slice(0, 24);
+      const r = await api('setWebhook', {
+        url: APP_URL + bot.hookPath,
+        secret_token: bot.secret,
+        allowed_updates: ['message'],
+      });
+      console.log('[bot] webhook:', r.ok ? 'OK' : r.description);
+      return;
     }
-  }
-  // Lokal ishga tushirish: long polling
-  try { await api('deleteWebhook', {}); } catch {}
-  console.log("[bot] PUBLIC_URL yo'q — polling rejimi (faqat test uchun)");
-  let offset = 0;
-  for (;;) {
-    try {
-      const r = await api('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] }, 65000);
-      if (!r.ok) { await sleep(5000); continue; }
-      for (const u of r.result) {
-        offset = u.update_id + 1;
-        handleUpdate(u).catch(() => {});
+    // Lokal ishga tushirish: long polling
+    await api('deleteWebhook', {});
+    console.log("[bot] PUBLIC_URL yo'q — polling rejimi (faqat test uchun)");
+    let offset = 0;
+    for (;;) {
+      try {
+        const r = await api('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] });
+        if (!r.ok) { await sleep(5000); continue; }
+        for (const u of r.result) {
+          offset = u.update_id + 1;
+          handleUpdate(u).catch(() => {});
+        }
+      } catch {
+        await sleep(5000);
       }
-    } catch {
-      await sleep(5000);
     }
+  } catch (e) {
+    console.log('[bot] xato:', e.message);
   }
 }
 
 export function publicConfig() {
-  return { bot: bot.username, app: APP_NAME };
+  return { bot: bot.username || process.env.BOT_USERNAME || '', app: APP_NAME };
 }
