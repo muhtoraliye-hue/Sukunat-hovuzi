@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { C, NOISE, WATER_NOISES, generateWorld, groundAt, collideXZ, isDryFloor, rowZ, inCabin, platformAt } from './world.js';
 import { tileTexture, waterNormalTexture, textTexture, boxUV, scaleUV } from './textures.js';
-import { makePlayer, posePlayer, makeMonster, poseMonster, makeKey, makePile, makeStone, makeNameTag, makeSilverKey, makeBattery, makeAmulet, makeCabin, makeGate } from './models.js';
+import { makePlayer, posePlayer, makeMonster, poseMonster, makeKey, makePile, makeStone, makeNameTag, makeSilverKey, makeBattery, makeAmulet, makeCabin, makeGate, makeCage } from './models.js';
 
 const T = 2.4; // bitta tekstura = 2.4 m (8 kafel)
 const FOG = 0x030403; // zal qop-qorong'i: faqat fonarik yoritgan joy ko'rinadi
@@ -20,6 +20,39 @@ export const SIGNALS = [
 ];
 const NOISE_LEVEL = { splash: 1, hop: 0.55, wade: 0.5, climb: 0.45, land: 0.3, run: 0.18, click: 0.08 };
 const ACTIVE_MON = new Set([2, 3, 5, 7]); // ov, qidiruv, patrul, pistirma
+
+// Xarita mavzulari: devor, pol, suv rangi, chiroqlar
+const THEMES = {
+  hovuz: {
+    wall: { base: '#e8dfc0', grout: '#c9bd97', dirt: 0.4, seed: 3 },
+    floor: { base: '#d39a50', grout: '#6e4a22', vary: 0.1, seed: 5, dirt: 0.3 },
+    pool: { base: '#a8c0a0', grout: '#7e9b7c', seed: 9 },
+    plat: { base: '#efe7cc', grout: '#c4b791', seed: 11, dirt: 0.25 },
+    crack: { base: '#d2c6a2', grout: '#9d8f68', seed: 13, cracks: 8, dirt: 0.9 },
+    water: 0x6a9a80, waterOp: 0.76,
+    lampX: [-18, -6, 6, 18], lampStep: 9, lampSize: [2.2, 0.06, 0.7], lampDrop: 0.04,
+  },
+  yertola: {
+    wall: { base: '#7d6a55', grout: '#3f342a', n: 5, vary: 0.14, dirt: 0.9, seed: 31 },
+    floor: { base: '#6f6b63', grout: '#4b4842', n: 2, vary: 0.05, dirt: 0.85, seed: 33 },
+    pool: { base: '#45402f', grout: '#2e2a20', n: 3, dirt: 1, seed: 35 },
+    plat: { base: '#8a6a44', grout: '#4e3a22', n: 5, vary: 0.16, dirt: 0.5, seed: 37 }, platRough: 0.85,
+    crack: { base: '#6e5536', grout: '#3a2b18', n: 5, cracks: 10, dirt: 1, seed: 39 },
+    ceilMat: { base: '#5a5650', grout: '#3d3a35', n: 2, dirt: 1, seed: 49 },
+    water: 0x5a5236, waterOp: 0.88,
+    lampX: [-10, 10], lampStep: 12, lampSize: [0.25, 0.32, 0.25], lampDrop: 0.6,
+  },
+  tunnel: {
+    wall: { base: '#5d6a5a', grout: '#363f34', n: 6, vary: 0.12, dirt: 1, seed: 41 },
+    floor: { base: '#64675e', grout: '#43463f', n: 3, dirt: 0.9, seed: 43 },
+    pool: { base: '#36402f', grout: '#252c20', n: 4, dirt: 1, seed: 45 },
+    plat: { base: '#908d83', grout: '#5d5a53', n: 3, dirt: 0.75, seed: 47 }, platRough: 0.8,
+    crack: { base: '#7d7a70', grout: '#4b4943', n: 3, cracks: 10, dirt: 1, seed: 51 },
+    ceilMat: { base: '#4c5649', grout: '#2f362d', n: 6, dirt: 1, seed: 53 },
+    water: 0x4d5a3a, waterOp: 0.9,
+    lampX: [0], lampStep: 10, lampSize: [1.4, 0.08, 0.3], lampDrop: 0.1,
+  },
+};
 
 // Fonarik nuri uchun yumshoq gradient (uchi yorug', oxiri qorong'i)
 let _beamTex;
@@ -94,6 +127,8 @@ export class Game {
     this.flashFlick = 0;
     this.talkLock = false;
     this.talkFail = false;
+    this.cages = new Map();
+    this.rescueProg = 0;
     this.doorOpen = false;
     this.doorT = 0;
     this.time = 0;
@@ -162,12 +197,13 @@ export class Game {
     s.add(this.myBeam);
 
     const mat = (o, extra = {}) => new THREE.MeshStandardMaterial({ map: tileTexture(o), roughness: 0.55, ...extra });
+    const TH = THEMES[W.map] || THEMES.hovuz;
     const M = (this.mats = {
-      wall: mat({ base: '#e8dfc0', grout: '#c9bd97', dirt: 0.4, seed: 3 }),
-      floor: mat({ base: '#d39a50', grout: '#6e4a22', vary: 0.1, seed: 5, dirt: 0.3 }, { roughness: 0.6 }),
-      pool: mat({ base: '#a8c0a0', grout: '#7e9b7c', seed: 9 }),
-      plat: mat({ base: '#efe7cc', grout: '#c4b791', seed: 11, dirt: 0.25 }, { roughness: 0.4 }),
-      crack: mat({ base: '#d2c6a2', grout: '#9d8f68', seed: 13, cracks: 8, dirt: 0.9 }, { roughness: 0.75 }),
+      wall: mat(TH.wall),
+      floor: mat(TH.floor, { roughness: 0.6 }),
+      pool: mat(TH.pool),
+      plat: mat(TH.plat, { roughness: TH.platRough ?? 0.4 }),
+      crack: mat(TH.crack, { roughness: 0.75 }),
       dark: mat({ base: '#5c584a', grout: '#3c392f', seed: 17, dirt: 1 }, { roughness: 0.95 }),
       lair: new THREE.MeshStandardMaterial({ color: 0x14150f, roughness: 1, fog: false }),
       cabin: mat({ base: '#d9d3bd', grout: '#9f967b', seed: 21, dirt: 0.55, n: 4 }, { roughness: 0.7 }),
@@ -178,8 +214,8 @@ export class Game {
       s.add(mesh);
       return mesh;
     };
-    const HX = C.HALL_X;
-    const X0 = -HX - 3, X1 = C.TUNNEL_END;
+    const HX = W.hx, CEIL = W.ceil;
+    const X0 = -HX - 3, X1 = W.te;
     const poolW = X1 - X0, poolD = C.START_EDGE - C.EXIT_EDGE;
     const pcx = (X0 + X1) / 2, pcz = (C.START_EDGE + C.EXIT_EDGE) / 2;
 
@@ -207,15 +243,15 @@ export class Game {
       const sh = new THREE.Shape();
       sh.moveTo(u0, y0);
       sh.lineTo(u1, y0);
-      sh.lineTo(u1, C.CEIL_Y);
-      sh.lineTo(u0, C.CEIL_Y);
+      sh.lineTo(u1, CEIL);
+      sh.lineTo(u0, CEIL);
       sh.lineTo(u0, y0);
       sh.holes.push(...holes);
       return scaleUV(new THREE.ShapeGeometry(sh, 20), 1 / T, 1 / T);
     };
     // chap devor: dekorativ arkalar
     const alcoves = [rowZ(3), rowZ(8), rowZ(13), rowZ(18)];
-    const lw = add(wallGeo(-C.Z_START, -C.Z_END, C.POOL_Y, alcoves.map((z) => arch(-z, 2.4, 2.2))), M.wall, -HX, 0, 0);
+    const lw = add(wallGeo(-C.Z_START, -C.Z_END, C.POOL_Y, alcoves.map((z) => arch(-z, 2.4, Math.min(2.2, CEIL - 2.7)))), M.wall, -HX, 0, 0);
     lw.rotation.y = Math.PI / 2;
     for (const z of alcoves) {
       const b = add(boxUV(new THREE.BoxGeometry(3, 6, 4.8), 3, 6, 4.8, T), M.dark, -HX - 1.5, C.POOL_Y + 3, z);
@@ -223,13 +259,13 @@ export class Game {
       b.material.side = THREE.BackSide;
     }
     // o'ng devor: monstrlar uyasi (tunnel)
-    const rw = add(wallGeo(C.Z_END, C.Z_START, C.POOL_Y, [arch(W.lair.z, C.TUNNEL_HALF, 2.0)]), M.wall, HX, 0, 0);
+    const rw = add(wallGeo(C.Z_END, C.Z_START, C.POOL_Y, [arch(W.lair.z, C.TUNNEL_HALF, Math.min(2.0, CEIL - C.TUNNEL_HALF - 0.3))]), M.wall, HX, 0, 0);
     rw.rotation.y = -Math.PI / 2;
-    const tun = add(new THREE.BoxGeometry(C.TUNNEL_END - HX, 6.8, C.TUNNEL_HALF * 2), M.lair, (HX + C.TUNNEL_END) / 2, C.POOL_Y + 3.4, W.lair.z);
+    const tun = add(new THREE.BoxGeometry(W.te - HX, 6.8, C.TUNNEL_HALF * 2), M.lair, (HX + W.te) / 2, C.POOL_Y + 3.4, W.lair.z);
     tun.material = M.lair.clone();
     tun.material.side = THREE.BackSide;
     // boshlanish devori
-    const bw = add(scaleUV(new THREE.PlaneGeometry(2 * HX, C.CEIL_Y), (2 * HX) / T, C.CEIL_Y / T), M.wall, 0, C.CEIL_Y / 2, C.Z_START);
+    const bw = add(scaleUV(new THREE.PlaneGeometry(2 * HX, CEIL), (2 * HX) / T, CEIL / T), M.wall, 0, CEIL / 2, C.Z_START);
     bw.rotation.y = Math.PI;
     // chiqish devori (eshik o'rni bilan)
     const dh = new THREE.Path();
@@ -242,21 +278,31 @@ export class Game {
     // shift
     const cg = scaleUV(new THREE.PlaneGeometry(2 * HX, C.Z_START - C.Z_END), (2 * HX) / T, (C.Z_START - C.Z_END) / T);
     cg.rotateX(Math.PI / 2);
-    add(cg, M.wall, 0, C.CEIL_Y, (C.Z_START + C.Z_END) / 2);
-    // chiroq panellari
+    add(cg, TH.ceilMat ? mat(TH.ceilMat) : M.wall, 0, CEIL, (C.Z_START + C.Z_END) / 2);
+    // chiroqlar (o'chiq, ba'zan miltillaydi)
     const lamps = [];
-    for (let z = C.Z_START - 6; z > C.Z_END + 2; z -= 9) for (const x of [-18, -6, 6, 18]) lamps.push([x, z]);
-    const lampMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 0.06, 0.7), new THREE.MeshBasicMaterial({ color: 0x1a1a16 }), lamps.length);
+    for (let z = C.Z_START - 6; z > C.Z_END + 2; z -= TH.lampStep) for (const x of TH.lampX) lamps.push([x, z]);
+    const lampMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(...TH.lampSize), new THREE.MeshBasicMaterial({ color: 0x1a1a16 }), lamps.length);
     const mtx = new THREE.Matrix4();
-    lamps.forEach(([x, z], i) => lampMesh.setMatrixAt(i, mtx.makeTranslation(x, C.CEIL_Y - 0.04, z)));
+    lamps.forEach(([x, z], i) => lampMesh.setMatrixAt(i, mtx.makeTranslation(x, CEIL - TH.lampDrop, z)));
     s.add(lampMesh);
     this.lampMesh = lampMesh;
-    // ustunlar
-    const ph = C.CEIL_Y - C.POOL_Y;
-    const pg = scaleUV(new THREE.CylinderGeometry(0.85, 0.85, ph, 20, 1, true), (2 * Math.PI * 0.85) / T, ph / T);
-    const pil = new THREE.InstancedMesh(pg, M.wall, W.pillars.length);
-    W.pillars.forEach((p, i) => pil.setMatrixAt(i, mtx.makeTranslation(p.x, C.POOL_Y + ph / 2, p.z)));
-    s.add(pil);
+    // ustunlar (hovuzda dumaloq, yerto'lada to'rtburchak beton)
+    const ph = CEIL - C.POOL_Y;
+    const round = W.pillars.filter((p) => !p.sq), square = W.pillars.filter((p) => p.sq);
+    if (round.length) {
+      const pg = scaleUV(new THREE.CylinderGeometry(0.85, 0.85, ph, 20, 1, true), (2 * Math.PI * 0.85) / T, ph / T);
+      const pil = new THREE.InstancedMesh(pg, M.wall, round.length);
+      round.forEach((p, i) => pil.setMatrixAt(i, mtx.makeTranslation(p.x, C.POOL_Y + ph / 2, p.z)));
+      s.add(pil);
+    }
+    if (square.length) {
+      const sq = boxUV(new THREE.BoxGeometry(1.3, ph, 1.3), 1.3, ph, 1.3, T);
+      const pil = new THREE.InstancedMesh(sq, mat(TH.floor, { roughness: 0.9 }), square.length);
+      square.forEach((p, i) => pil.setMatrixAt(i, mtx.makeTranslation(p.x, C.POOL_Y + ph / 2, p.z)));
+      s.add(pil);
+    }
+    this.buildProps(TH, add, mtx);
 
     // Platformalar
     const PH = 1.2;
@@ -276,7 +322,7 @@ export class Game {
     wg.rotateX(-Math.PI / 2);
     this.water = add(
       wg,
-      new THREE.MeshPhongMaterial({ color: 0x6a9a80, specular: 0xfff4d8, shininess: 80, normalMap: wn, normalScale: new THREE.Vector2(0.45, 0.45), transparent: true, opacity: 0.76, depthWrite: false }),
+      new THREE.MeshPhongMaterial({ color: TH.water, specular: 0xfff4d8, shininess: 80, normalMap: wn, normalScale: new THREE.Vector2(0.45, 0.45), transparent: true, opacity: TH.waterOp, depthWrite: false }),
       pcx, C.WATER_Y, pcz
     );
     this.water.renderOrder = 2;
@@ -353,13 +399,13 @@ export class Game {
       return p;
     });
     this.doorLamp = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a1a, fog: false }));
-    this.doorLamp.position.set(0, 4.25, 0.25);
+    this.doorLamp.position.set(0, Math.min(4.25, W.ceil - 0.95), 0.25);
     door.add(this.doorLamp);
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(2.6, 0.65),
       new THREE.MeshBasicMaterial({ map: textTexture('CHIQISH', { font: 'bold 92px system-ui, sans-serif', color: '#ff4a3a', bg: '#141210', stroke: null }), fog: false })
     );
-    sign.position.set(0, 4.95, 0.05);
+    sign.position.set(0, Math.min(4.95, W.ceil - 0.4), 0.05);
     door.add(sign);
     const light = new THREE.Mesh(new THREE.PlaneGeometry(2 * DH, 3.6), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }));
     light.position.set(0, 1.8, -4);
@@ -388,16 +434,17 @@ export class Game {
     warn.rotation.x = -Math.PI / 2;
     warn.position.set(0, 0.012, C.START_EDGE + 1.8);
     s.add(warn);
+    const decalY = Math.min(7, CEIL - 1.3);
     const hear = decal('ULAR ESHITADI', 7, 1.75, { font: 'bold 92px Impact, Haettenschweiler, system-ui', color: 'rgba(110,8,6,0.9)', stroke: null, drip: true });
     hear.rotation.y = -Math.PI / 2;
-    hear.position.set(HX - 0.03, 7.0, W.lair.z);
+    hear.position.set(HX - 0.03, decalY, W.lair.z);
     s.add(hear);
     const words = ['QAYTIB KETING', 'U SIZNI ESHITYAPTI', 'YUGURMANG', 'SUV ULARNIKI', 'HECH KIM CHIQMAGAN', 'NAFAS OLMANG', 'ORQANGGA QARAMA', 'BU YERDAN YO\'L YO\'Q'];
     for (let i = 0; i < Math.min(words.length, Math.max(0, L - 2)); i++) {
       const d = decal(words[i], 6, 1.5, { font: 'bold 88px Impact, Haettenschweiler, system-ui', color: 'rgba(105,8,6,0.88)', stroke: null, drip: true });
       const left = i % 2 === 0;
       d.rotation.y = left ? Math.PI / 2 : -Math.PI / 2;
-      d.position.set(left ? -HX + 0.03 : HX - 0.03, 7.0, 30 - i * 13);
+      d.position.set(left ? -HX + 0.03 : HX - 0.03, decalY, 30 - i * 13);
       s.add(d);
     }
 
@@ -424,6 +471,52 @@ export class Game {
     s.add(this.points);
     for (let i = 0; i < PN; i++) this.pPos[i * 3 + 1] = -50;
     this.pI = 0;
+  }
+
+  // Xaritaga xos bezaklar: yerto'lada quvurlar va to'sinlar, tunnelda arkali qovurg'alar
+  buildProps(TH, add, mtx) {
+    const W = this.world, HX = W.hx, CEIL = W.ceil, s = this.scene;
+    const len = C.Z_START - C.Z_END, zc = (C.Z_START + C.Z_END) / 2;
+    const rust = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 0.6, metalness: 0.5 });
+    const pipe = (r, x, y) => {
+      const g = new THREE.CylinderGeometry(r, r, len, 10, 1, true);
+      g.rotateX(Math.PI / 2);
+      return add(g, rust, x, y, zc);
+    };
+    if (W.map === 'yertola') {
+      pipe(0.18, -HX + 0.9, CEIL - 0.35);
+      pipe(0.12, -HX + 1.4, CEIL - 0.3);
+      pipe(0.22, 5.5, CEIL - 0.4);
+      const n = Math.floor(len / 6);
+      const beams = new THREE.InstancedMesh(new THREE.BoxGeometry(2 * HX, 0.36, 0.3), new THREE.MeshStandardMaterial({ color: 0x3a2a1a, roughness: 0.9 }), n);
+      for (let i = 0; i < n; i++) beams.setMatrixAt(i, mtx.makeTranslation(0, CEIL - 0.18, C.Z_START - 3 - i * 6));
+      s.add(beams);
+      // chiroq simlari
+      const cords = [];
+      for (let z = C.Z_START - 6; z > C.Z_END + 2; z -= TH.lampStep) for (const x of TH.lampX) cords.push([x, z]);
+      const cm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, TH.lampDrop, 4), new THREE.MeshStandardMaterial({ color: 0x111111 }), cords.length);
+      cords.forEach(([x, z], i) => cm.setMatrixAt(i, mtx.makeTranslation(x, CEIL - TH.lampDrop / 2, z)));
+      s.add(cm);
+    } else if (W.map === 'tunnel') {
+      pipe(0.35, -HX + 0.6, CEIL - 1.2);
+      pipe(0.35, HX - 0.6, CEIL - 1.2);
+      pipe(0.16, -HX + 0.35, 0.9);
+      // arkali qovurg'alar: devordan (y=3) shiftgacha egilgan beton halqalar
+      const yc = (HX * HX + 9 - CEIL * CEIL) / (6 - 2 * CEIL), R = CEIL - yc;
+      const a0 = Math.asin((3 - yc) / R), arc = Math.PI - 2 * a0;
+      const ribGeo = new THREE.TorusGeometry(R, 0.22, 6, 28, arc);
+      const ribMat = new THREE.MeshStandardMaterial({ color: 0x3f473c, roughness: 0.95 });
+      const postGeo = new THREE.BoxGeometry(0.4, 4, 0.44);
+      for (let z = C.Z_START - 4; z > C.Z_END + 2; z -= 8) {
+        if (Math.abs(z - W.lair.z) < 5) continue;
+        const rib = add(ribGeo, ribMat, 0, yc, z);
+        rib.rotation.z = a0;
+        for (const sx of [-1, 1]) {
+          if (sx < 0 && W.alcoves.some((az) => Math.abs(az - z) < 3)) continue;
+          add(postGeo, ribMat, sx * (HX - 0.2), 1, z);
+        }
+      }
+    }
   }
 
   resize() {
@@ -541,16 +634,18 @@ export class Game {
           this.sfx.caught();
           this.haptic('error');
           this.hud.flash('red');
-          this.hud.banner('USHLANDINGIZ', "Ular ko'r edi... lekin siz shovqin qildingiz", 'dead');
+          const friends = [...this.players.values()].some((p) => p.id !== this.myId && p.st === 0);
+          this.hud.banner('USHLANDINGIZ', friends ? "Siz qafasdasiz. Do'stlaringiz qafasga yetib kelsa — qutqaradi!" : "Ular ko'r edi... lekin siz shovqin qildingiz", 'dead');
           this.hud.setClimb(false);
           this.shake = 1.3;
         } else if (pl) {
           pl.st = 1;
           this.sfx.screech(clamp(1 - this.dist(pl.x, pl.z) / 50, 0.15, 0.8), this.pan(pl.x, pl.z));
-          this.hud.toast(`💀 ${pl.name} ushlandi!`, 'danger');
+          this.hud.toast(me.alive ? `💀 ${pl.name} ushlandi! Rangli nurga borib qutqaring 🔓` : `💀 ${pl.name} ushlandi!`, 'danger');
           this.haptic('warning');
           if (this.spectate === e.id) this.spectate = null;
         }
+        if (e.cx !== undefined) this.addCage(e.id, e.cx, e.cz);
         this.refreshPlayers();
         break;
       }
@@ -725,7 +820,36 @@ export class Game {
         } else this.hud.toast(`🧿 ${e.name}ni tumor qutqardi!`, 'good');
         break;
       }
+      case 'rescued': {
+        this.removeCage(e.id);
+        this.sparkle(e.x, 1, e.z);
+        this.sfx.chime();
+        if (e.id === this.myId) {
+          Object.assign(me, { alive: true, escaped: false, dead: null, climb: null, x: e.x, y: 0, z: e.z, vx: 0, vy: 0, vz: 0, grounded: true });
+          this.spectate = null;
+          this.hud.setSpectate(null, false);
+          this.hud.flash('white');
+          this.haptic('success');
+          this.hud.banner('QUTQARILDINGIZ!', `${e.byName} sizni qafasdan chiqardi. Ehtiyot bo'ling!`, 'win');
+          setTimeout(() => this.hud.banner(null), 2400);
+        } else {
+          const pl = this.players.get(e.id);
+          if (pl) {
+            pl.st = 0;
+            pl.sink = 0;
+            pl.buf = [];
+            pl.x = e.x; pl.y = 0; pl.z = e.z;
+          }
+          const by = e.by === this.myId ? 'Siz' : e.byName;
+          this.hud.toast(`🎉 ${by} ${e.name}ni qutqardi!`, 'good');
+          if (e.by === this.myId) this.haptic('success');
+        }
+        if (e.by === this.myId) this.rescueProg = 0;
+        this.refreshPlayers();
+        break;
+      }
       case 'left': {
+        this.removeCage(e.id);
         const pl = this.players.get(e.id);
         if (pl) {
           this.removePlayer(pl);
@@ -783,6 +907,8 @@ export class Game {
     for (const p of m.players) {
       const pl = this.players.get(p.id);
       if (pl && p.id !== this.myId) pl.st = p.st;
+      if (p.st === 1 && p.cx !== undefined) this.addCage(p.id, p.cx, p.cz);
+      else this.removeCage(p.id);
     }
     const mine = m.players.find((p) => p.id === this.myId);
     if (mine) {
@@ -815,7 +941,7 @@ export class Game {
       if (t > 0 && t < 45) { x = cam.position.x + d.x * t; z = cam.position.z + d.z * t; }
     }
     if (x === undefined) { x = cam.position.x + d.x * 12; z = cam.position.z + d.z * 12; }
-    x = clamp(x, -C.HALL_X, C.HALL_X);
+    x = clamp(x, -this.world.hx, this.world.hx);
     z = clamp(z, C.Z_END, C.Z_START);
     this.conn.send({ t: 'sig', k, x: r2(x), z: r2(z) });
   }
@@ -882,6 +1008,44 @@ export class Game {
     this.lightMats = [glow, rays];
   }
 
+  addCage(id, x, z) {
+    this.removeCage(id);
+    const pl = this.players.get(id);
+    const g = makeCage(pl?.color || '#ffffff', id === this.myId ? null : pl?.name);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.cages.set(id, { g, x, z });
+  }
+
+  removeCage(id) {
+    const c = this.cages.get(id);
+    if (!c) return;
+    this.scene.remove(c.g);
+    c.g.traverse((o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+    this.cages.delete(id);
+  }
+
+  // Qafaslar animatsiyasi va mening qutqarish jarayonim
+  updateCages(dt) {
+    const me = this.me, t = this.time;
+    let near = null;
+    for (const [id, c] of this.cages) {
+      const u = c.g.userData;
+      u.ghost.position.y = Math.sin(t * 2 + c.x) * 0.06;
+      u.ghost.rotation.y = t * 0.6;
+      u.beamMat.opacity = 0.22 + Math.sin(t * 3 + c.z) * 0.08;
+      u.ring.scale.setScalar(1 + Math.sin(t * 4) * 0.04);
+      if (me.alive && id !== this.myId && me.y > -0.2 && Math.hypot(me.x - c.x, me.z - c.z) < 1.7) near = id;
+    }
+    if (near) {
+      this.rescueProg = Math.min(1, this.rescueProg + dt / 1.2);
+      this.hud.setRescue?.(this.rescueProg, this.players.get(near)?.name || '');
+    } else {
+      this.rescueProg = 0;
+      this.hud.setRescue?.(-1);
+    }
+  }
+
   addBattery(n) {
     const me = this.me;
     me.bat = Math.min(100, me.bat + n);
@@ -912,14 +1076,14 @@ export class Game {
     }
     if (z >= C.START_EDGE) return z - C.START_EDGE;
     if (z <= C.EXIT_EDGE) return C.EXIT_EDGE - z;
-    if (W.secretOpen && x < -C.HALL_X + 0.2) return -C.HALL_X - x;
+    if (W.secretOpen && x < -W.hx + 0.2) return -W.hx - x;
     return 9;
   }
 
   // Ratsiya orqali kelgan ovoz
   onVoice(m) {
     if (m.id === this.myId) return;
-    this.voice?.play(m.data, 1, 0);
+    this.voice?.play(m.data, 1, 0, m.r || 8000);
     this.hud.toast(`🎙 ${m.name} gapiryapti...`, '');
   }
 
@@ -1001,7 +1165,7 @@ export class Game {
       const data = v.stop();
       this.hud.setTalk?.(false);
       if (data) {
-        this.conn.send({ t: 'voice', data });
+        this.conn.send({ t: 'voice', data, r: 16000 });
         if (this.me.alive && !this.me.hidden) this.me.noise = Math.max(this.me.noise, 0.4);
       } else this.hud.toast('🎙 Juda qisqa — tugmani bosib turib gapiring', '');
     }
@@ -1039,13 +1203,13 @@ export class Game {
       const l = Math.hypot(nx, nz) || 1;
       consider(cx, cz, nx / l, nz / l);
     });
-    if (me.x <= C.HALL_X) {
+    if (me.x <= this.world.hx) {
       consider(me.x, C.START_EDGE, 0, 1);
       consider(me.x, C.EXIT_EDGE, 0, -1);
     }
     // ochiq yashirin xonaning poli
     const sz = this.world.secret.z;
-    if (this.secretOpen) consider(-C.HALL_X, clamp(me.z, sz - 2.0, sz + 2.0), -1, 0);
+    if (this.secretOpen) consider(-this.world.hx, clamp(me.z, sz - 2.0, sz + 2.0), -1, 0);
     return best;
   }
 
@@ -1331,6 +1495,7 @@ export class Game {
     }
     this.updateHide();
     this.updateTalk();
+    this.updateCages(dt);
     me.noise = Math.max(0, me.noise - dt * 0.7);
     this.hud.setNoise(me.alive ? me.noise : 0);
     this.updatePlayers(now, dt);
@@ -1621,8 +1786,8 @@ export class Game {
       let cx = tx - dx * dist, cy = ty - dy * dist + 0.85, cz = tz - dz * dist;
       cz = clamp(cz, C.Z_END + 0.3, C.Z_START - 0.3);
       const inTunnel = Math.abs(cz - this.world.lair.z) < C.TUNNEL_HALF - 0.4;
-      cx = clamp(cx, -C.HALL_X + 0.3, (inTunnel ? C.TUNNEL_END : C.HALL_X) - 0.3);
-      cy = clamp(cy, C.WATER_Y + 0.25, C.CEIL_Y - 0.3);
+      cx = clamp(cx, -this.world.hx + 0.3, (inTunnel ? this.world.te : this.world.hx) - 0.3);
+      cy = clamp(cy, C.WATER_Y + 0.25, this.world.ceil - 0.3);
       if (cy < 0.15) [cx, cz] = collideXZ(this.world, cx, cz, 0.2, this.collapsed, true);
       cam.position.set(cx, cy, cz);
       cam.lookAt(tx + dx * 6, ty + dy * 6 - 0.2, tz + dz * 6);

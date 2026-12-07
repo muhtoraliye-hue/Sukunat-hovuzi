@@ -1,7 +1,8 @@
 // Ratsiya: tugmani bosib turib gapirasan (4 soniyagacha), do'stlaring eshitadi.
-// Ovoz 8 kHz mu-law formatida yuboriladi — hamma telefonda bir xil ishlaydi, kodek kerak emas.
-const RATE = 8000;
+// Ovoz 16 kHz mu-law formatida yuboriladi (telefon "HD" sifati) — hamma telefonda ishlaydi, kodek kerak emas.
+const RATE = 16000;
 const MAX_SEC = 4;
+const IDLE_RELEASE = 20000; // shuncha vaqt gapirilmasa mikrofon yopiladi (o'yin ovozlari buzilmasin)
 
 function muEncode(s) {
   const BIAS = 0x84, CLIP = 32635;
@@ -36,12 +37,45 @@ function fromB64(str) {
   return out;
 }
 
+// Sifatli chastota pasaytirish: avval past chastota filtri (Blackman oynali sinc), keyin oraliq qiymat
+function resample(input, inRate, outRate, maxOut) {
+  const ratio = inRate / outRate;
+  if (ratio <= 1.001) return input.slice(0, maxOut);
+  const fc = (0.45 * outRate) / inRate;
+  const N = 24;
+  const taps = new Float32Array(2 * N + 1);
+  let sum = 0;
+  for (let i = -N; i <= N; i++) {
+    const sinc = i === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * i) / (Math.PI * i);
+    const w = 0.42 + 0.5 * Math.cos((Math.PI * i) / N) + 0.08 * Math.cos((2 * Math.PI * i) / N);
+    taps[i + N] = sinc * w;
+    sum += taps[i + N];
+  }
+  for (let i = 0; i < taps.length; i++) taps[i] /= sum;
+  const L = input.length;
+  const filt = (c) => {
+    let acc = 0;
+    const k0 = Math.max(-N, -c), k1 = Math.min(N, L - 1 - c);
+    for (let k = k0; k <= k1; k++) acc += input[c + k] * taps[k + N];
+    return acc;
+  };
+  const n = Math.min(Math.floor((L - 1) / ratio), maxOut);
+  const out = new Float32Array(n);
+  for (let j = 0; j < n; j++) {
+    const pos = j * ratio, c = Math.floor(pos), f = pos - c;
+    const a = filt(c);
+    out[j] = f > 0.001 ? a + (filt(c + 1) - a) * f : a;
+  }
+  return out;
+}
+
 export class Voice {
   constructor(sfx) {
     this.sfx = sfx;
     this.recording = false;
     this.busy = false;
     this.stream = null;
+    this.idleT = 0;
   }
 
   get supported() {
@@ -52,6 +86,7 @@ export class Voice {
     if (this.recording || this.busy) return;
     if (!this.supported) throw new Error('no mic');
     this.busy = true;
+    clearTimeout(this.idleT);
     try {
       this.sfx.unlock();
       const ctx = this.sfx.ctx;
@@ -59,7 +94,7 @@ export class Voice {
         // iPhone: mikrofon uchun audio sessiya "yozish + ijro" rejimida bo'lishi kerak
         try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {}
         try {
-          this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
         } catch (e) {
           try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
           throw e;
@@ -77,15 +112,19 @@ export class Voice {
       this.proc.connect(this.mute).connect(ctx.destination);
       this.t0 = performance.now();
       this.recording = true;
-      this.sfx.radio(0.25);
+      this.sfx.radio(0.15);
     } finally {
       this.busy = false;
     }
   }
 
-  // Mikrofonni butunlay bo'shatish (menyuga qaytganda)
+  // Mikrofonni butunlay bo'shatish (menyuga qaytganda yoki uzoq jim turilganda)
   release() {
-    if (this.recording) this.stop();
+    clearTimeout(this.idleT);
+    if (this.recording) {
+      this.recording = false;
+      try { this.src.disconnect(); this.proc.disconnect(); } catch {}
+    }
     if (this.stream) {
       for (const t of this.stream.getTracks()) t.stop();
       this.stream = null;
@@ -102,47 +141,57 @@ export class Voice {
     if (!this.recording) return null;
     this.recording = false;
     try { this.src.disconnect(); this.proc.disconnect(); } catch {}
+    clearTimeout(this.idleT);
+    this.idleT = setTimeout(() => this.release(), IDLE_RELEASE);
     const sr = this.sfx.ctx.sampleRate;
     const total = this.chunks.reduce((n, c) => n + c.length, 0);
     if (total < sr * 0.25) return null; // juda qisqa
     const all = new Float32Array(total);
     let o = 0;
     for (const c of this.chunks) { all.set(c, o); o += c.length; }
-    const step = sr / RATE;
-    const n = Math.min(Math.floor(total / step), RATE * MAX_SEC);
-    const out = new Uint8Array(n);
-    let peak = 0.0001;
-    for (let i = 0; i < n; i++) {
-      const a = Math.floor(i * step), b = Math.min(total, Math.floor((i + 1) * step));
-      let sum = 0;
-      for (let j = a; j < b; j++) sum += all[j];
-      all[i] = sum / Math.max(1, b - a);
-      peak = Math.max(peak, Math.abs(all[i]));
+    this.chunks = [];
+    // doimiy siljishni (DC) olib tashlash
+    let px = 0, py = 0;
+    for (let i = 0; i < total; i++) {
+      const x = all[i];
+      py = x - px + 0.995 * py;
+      px = x;
+      all[i] = py;
     }
-    const gain = Math.min(6, 0.9 / peak); // ovozni balandlashtirish
-    for (let i = 0; i < n; i++) out[i] = muEncode(all[i] * gain);
-    this.sfx.radio(0.2);
+    const out16 = resample(all, sr, RATE, RATE * MAX_SEC);
+    let peak = 0.0001;
+    for (let i = 0; i < out16.length; i++) peak = Math.max(peak, Math.abs(out16[i]));
+    const gain = Math.min(4, 0.9 / peak); // jim gapirsa biroz balandlatamiz, shovqinni haddan oshirmay
+    const out = new Uint8Array(out16.length);
+    for (let i = 0; i < out16.length; i++) out[i] = muEncode(Math.tanh(out16[i] * gain * 1.1) / 1.1);
+    this.sfx.radio(0.12);
     return toB64(out);
   }
 
-  // Kelgan ovozni ratsiya effekti bilan chalish
-  play(data, vol = 1, pan = 0) {
+  // Kelgan ovozni chalish (rate — yuboruvchining chastotasi; eski versiyalar 8000 yuboradi)
+  play(data, vol = 1, pan = 0, rate = RATE) {
     const sfx = this.sfx;
     if (!sfx.ok) return;
     let bytes;
     try { bytes = fromB64(data); } catch { return; }
-    if (!bytes.length || bytes.length > RATE * MAX_SEC + 10) return;
-    const OUT = 16000;
-    const n = bytes.length * 2;
-    const buf = sfx.ctx.createBuffer(1, n, OUT);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < bytes.length; i++) {
-      const a = muDecode(bytes[i]), b = i + 1 < bytes.length ? muDecode(bytes[i + 1]) : a;
-      d[i * 2] = a;
-      d[i * 2 + 1] = (a + b) / 2;
+    if (!bytes.length || bytes.length > rate * MAX_SEC + 10) return;
+    let buf;
+    try {
+      buf = sfx.ctx.createBuffer(1, bytes.length, rate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < bytes.length; i++) d[i] = muDecode(bytes[i]);
+    } catch {
+      // ba'zi eski brauzerlar 16 kHz bufer yarata olmaydi — qo'lda kattalashtiramiz
+      const k = Math.ceil(sfx.ctx.sampleRate / rate);
+      buf = sfx.ctx.createBuffer(1, bytes.length * k, rate * k);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < bytes.length; i++) {
+        const a = muDecode(bytes[i]), b = i + 1 < bytes.length ? muDecode(bytes[i + 1]) : a;
+        for (let j = 0; j < k; j++) d[i * k + j] = a + ((b - a) * j) / k;
+      }
     }
-    sfx.radio(0.3 * vol);
+    sfx.radio(0.12 * vol);
     sfx.playVoice(buf, vol, pan);
-    setTimeout(() => sfx.radio(0.22 * vol), buf.duration * 1000);
+    setTimeout(() => sfx.radio(0.1 * vol), buf.duration * 1000);
   }
 }

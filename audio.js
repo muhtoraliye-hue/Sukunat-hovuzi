@@ -96,7 +96,7 @@ export class Sfx {
     n.stop(t + 0.16);
   }
 
-  // Do'stning ovozi — ratsiya kabi (tor chastota, biroz buzilgan)
+  // Do'stning ovozi — toza va tushunarli (faqat past g'uvillash kesiladi, ovoz tekislanadi)
   playVoice(buf, vol = 1, pan = 0) {
     if (!this.ok) return;
     const ctx = this.ctx;
@@ -104,15 +104,19 @@ export class Sfx {
     src.buffer = buf;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.value = 320;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 3300;
-    const ws = ctx.createWaveShaper();
-    const c = new Float32Array(256);
-    for (let i = 0; i < 256; i++) { const x = (i / 255) * 2 - 1; c[i] = Math.tanh(x * 2.2); }
-    ws.curve = c;
-    src.connect(hp).connect(lp).connect(ws).connect(this._out(vol * 1.3, pan, 0.12));
+    hp.frequency.value = 90;
+    const pres = ctx.createBiquadFilter();
+    pres.type = 'peaking';
+    pres.frequency.value = 2800;
+    pres.Q.value = 0.8;
+    pres.gain.value = 3;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -22;
+    comp.knee.value = 12;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.005;
+    comp.release.value = 0.15;
+    src.connect(hp).connect(pres).connect(comp).connect(this._out(vol * 1.5, pan, 0));
     src.start();
   }
 

@@ -57,6 +57,14 @@ export class Input {
     this._hideJoy();
   }
 
+  // chat yozilayotganda bosilgan tugmalarni unutish
+  release() {
+    this.keys.clear();
+    this.move.x = this.move.y = 0;
+    this.walk = false;
+    this.talk = false;
+  }
+
   _keyboard() {
     const kb = () => {
       if (this.joyId !== null) return;
@@ -72,7 +80,7 @@ export class Input {
       if (e.code === 'KeyE' || e.code === 'KeyQ') this.flags.throw = true;
       if (e.code === 'KeyF' && !e.repeat) this.flags.light = true;
       if (e.code === 'KeyV') this.talk = true;
-      if (e.code === 'KeyC' || e.code === 'KeyV') this.flags.cam = true;
+      if (e.code === 'KeyC') this.flags.cam = true;
       if (e.code === 'Tab') { this.flags.next = true; e.preventDefault(); }
       if (/^Digit[1-4]$/.test(e.code)) this.sig = Number(e.code.slice(5)) - 1;
       kb();
@@ -111,7 +119,7 @@ export class Input {
     this.knob = document.getElementById('joy-knob');
     const R = 58;
     layer.addEventListener('pointerdown', (e) => {
-      if (!this.enabled) return;
+      if (!this.enabled || e.target.closest('[data-ui]')) return;
       const sb = e.target.closest('[data-sig]');
       if (sb) {
         e.preventDefault();

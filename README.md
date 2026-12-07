@@ -31,7 +31,11 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 🫥 Yashirinish | Platformalardagi kabinaga kirsangiz monstrlar sizni eshitmaydi va ushlamaydi |
 | 🧠 Aqlli monstrlar | Qayoqqa yugurayotganingizni taxmin qiladi, ikkinchisi aylanib o'tadi, shovqinli joylarni eslab qoladi, platforma chetida pistirma qo'yadi. 3-bosqichdan (yoki Dahshat'da) platforma chetida turganni ham tortib oladi |
 | 🗝 Yashirin xona | Kumush kalitni topib, chap devordagi panjarali arkaga suv orqali boring — panjara ochiladi. Ichida 2 batareya, toshlar va 🧿 tumor (ushlanganda bir marta qutqaradi) |
-| 🎙 Ratsiya | Tugmani bosib turib gapiring (4 soniyagacha) — do'stlar eshitadi. Lekin 16 m ichidagi monstr ham eshitadi! |
+| 🎙 Ratsiya | Tugmani bosib turib gapiring (4 soniyagacha, 16 kHz sifat) — do'stlar eshitadi. Lekin 16 m ichidagi monstr ham eshitadi! |
+| 🗺 3 xil xarita | Har bosqichda boshqa joy: katta **Hovuz zali**, past shiftli **Yerto'la** (beton ustunlar, quvurlar), tor **Kanalizatsiya tunneli** (bitta qatordan sakraysan). 1→Hovuz, 2→Yerto'la, 3→Tunnel, 4→Hovuz... |
+| 🔓 Qutqarish | Ushlangan o'yinchi qafasga tushadi (rangli nur uzoqdan ko'rinadi). Tirik do'st qafas yonida 1.2 soniya tursa — u qaytadi (2.5 s himoya bilan). Qutqarish shovqin chiqaradi! |
+| ✏️ Chat | O'yin ichida yozma chat (tez iboralar bilan). Ushlanganlar ham yozadi. Kompyuterda Enter |
+| 🟢 Online | Menyuda: hozir online, o'ynayotganlar, jami kirganlar va "sen ham kir!" xabarlari. Bot /start xabarida ham. Jami son bot profilining qisqa tavsifida saqlanadi (`👥 N kishi o'ynagan`) |
 | 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
 
 ## Fayllar
@@ -94,10 +98,10 @@ taxminan 50 soniya kutadi. Bot xabari ham serverni uyg'otadi.
 ## Boshqaruv
 
 **Telefon:** chap tomonda barmoq bilan surish = joystik (oz sursangiz jim yurasiz, yashil;
-oxirigacha = yugurish, to'q sariq). O'ng tomonda surish = qarash. **SAKRA / CHIQ**, 🪨 tosh, 👁 kamera, 🔦 fonarik, 🎙 ratsiya (bosib turing).
+oxirigacha = yugurish, to'q sariq). O'ng tomonda surish = qarash. **SAKRA / CHIQ**, 🪨 tosh, 👁 kamera, 🔦 fonarik, 🎙 ratsiya (bosib turing), ✏️ chat.
 
 **Kompyuter:** WASD, sichqoncha (ekranni bosing), Space = sakrash/chiqish, Shift = jim yurish,
-E = tosh, C = kamera (1-shaxs / 3-shaxs), F = fonarik, V (bosib turing) = ratsiya.
+E = tosh, C = kamera (1-shaxs / 3-shaxs), F = fonarik, V (bosib turing) = ratsiya, Enter = chat.
 
 ## Sozlash
 

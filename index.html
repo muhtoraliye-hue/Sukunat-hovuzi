@@ -26,6 +26,7 @@
   <button class="tbtn small" id="b-sig" data-act="sigmenu" aria-label="Signal">💬</button>
   <button class="tbtn small" id="b-light" data-act="light" aria-label="Fonarik">🔦</button>
   <button class="tbtn small" id="b-talk" data-hold="talk" aria-label="Ratsiya">🎙</button>
+  <button class="tbtn small" id="b-chat" data-ui="1" aria-label="Chat">✏️</button>
   <div id="sig-menu" class="hidden">
     <button class="sbtn" data-sig="0">👉 Bu yoqqa!</button>
     <button class="sbtn danger" data-sig="1">👹 Monstr bor!</button>
@@ -54,8 +55,10 @@
   <div id="aim"></div>
   <div id="hidden">🫥 YASHIRINDINGIZ · jim turing</div>
   <div id="edgewarn">⚠ CHETDAN UZOQLASHING!</div>
+  <div id="chatlog"></div>
+  <div id="rescue">🔓 <span id="rescue-name"></span>ni qutqaryapsiz...<div class="bar"><i id="rescue-fill"></i></div></div>
   <div id="talkind">🎙 Gapiring... <b id="talk-left">4.0</b></div>
-  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera · F — fonarik · V (bosib turing) — ratsiya · 1–4 — signal</div>
+  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera · F — fonarik · V (bosib turing) — ratsiya · Enter — chat · 1–4 — signal</div>
 </div>
 
 <!-- Menyu -->
@@ -65,6 +68,12 @@
       <h1>SUKUNAT</h1>
       <p class="tag">Ular ko'r. Lekin hammasini eshitadi.</p>
     </div>
+    <div id="live" class="live hidden">
+      <div><b id="lv-on">0</b><span><i class="dot"></i>online</span></div>
+      <div><b id="lv-pl">0</b><span>o'ynayapti</span></div>
+      <div><b id="lv-tot">0</b><span>kishi kirgan</span></div>
+    </div>
+    <p id="lv-msg"></p>
     <label class="field"><span>Ismingiz</span><input id="name" maxlength="16" placeholder="Ism kiriting" autocomplete="off"></label>
     <div class="field"><span>Qiyinlik (monstr tezligi)</span>
       <div class="seg" id="diff-menu"><button data-d="0">😌 Oson</button><button data-d="1">😐 Odatiy</button><button data-d="2">😈 Dahshat</button></div>
@@ -86,6 +95,9 @@
         <li>🗝 Kumush kalitni topib, chap devordagi panjarali <b>yashirin xonani</b> oching: ichida batareya, tosh va 🧿 tumor (bir marta qutqaradi).</li>
         <li>🧠 Monstrlar aqlli: siz qayerga yugurayotganingizni taxmin qiladi, bir-birini aylanib o'tadi, platforma chetida pistirma qo'yadi.</li>
         <li>🎙 Ratsiya: tugmani bosib turib gapiring — do'stlaringiz eshitadi. Lekin yaqindagi monstr ham!</li>
+        <li>🔓 Do'stingiz ushlansa — u qafasga tushadi. Rangli nurga borib, qafas yonida 1 soniya turing — u qaytadi!</li>
+        <li>✏️ Chat: ushlanganlar ham yozadi — kuzatib turib "orqangda monstr!" deb ogohlantiring.</li>
+        <li>🗺 Har bosqichda boshqa joy: katta Hovuz zali, past shiftli Yerto'la, tor Kanalizatsiya tunneli.</li>
         <li>⬆️ Platformadan platformaga sakrang. Suvga tushsangiz — darhol yaqin platformaga chiqing (<b>CHIQ</b> tugmasi).</li>
         <li>💀 Suvda qolib ketsangiz — ushlanasiz. Keyin do'stlaringizni kuzatasiz.</li>
         <li>🔑 Kalitlarni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>
@@ -129,6 +141,22 @@
     <button class="btn ghost" id="b-menu">Menyu</button>
   </div>
 </div>
+
+<form id="chatbox" class="hidden" autocomplete="off">
+  <div class="row1">
+    <input id="chat-in" maxlength="100" placeholder="Xabar yozing..." enterkeyhint="send">
+    <button type="submit" class="send">➤</button>
+    <button type="button" id="chat-x" class="x">✕</button>
+  </div>
+  <div class="quick">
+    <button type="button" data-say="Meni qutqaringlar! 🙏">🙏 Qutqaringlar</button>
+    <button type="button" data-say="Orqangda monstr! 👹">👹 Orqangda!</button>
+    <button type="button" data-say="Kalit shu yerda 🔑">🔑 Kalit</button>
+    <button type="button" data-say="Jim turinglar 🤫">🤫 Jim</button>
+    <button type="button" data-say="Chapga yur ⬅️">⬅️ Chapga</button>
+    <button type="button" data-say="O'ngga yur ➡️">➡️ O'ngga</button>
+  </div>
+</form>
 
 <div id="netbar" class="hidden"><span class="spin small"></span> Aloqa uzildi — qayta ulanmoqda...</div>
 <div id="loading" class="hidden"><div class="spin"></div><p>Ulanmoqda...</p></div>

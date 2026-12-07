@@ -379,6 +379,51 @@ export function makeGate(width, height) {
   return g;
 }
 
+// Ushlangan do'st qafasi: ichida arvoh, tepaga uzun rangli nur (qorong'ida uzoqdan ko'rinadi)
+export function makeCage(color, name) {
+  const g = new THREE.Group();
+  const bar = M({ color: 0x2b2a27, metalness: 0.7, roughness: 0.4 });
+  const R = 0.62, H = 2.1, n = 10;
+  const bg = new THREE.CylinderGeometry(0.035, 0.035, H, 6);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const b = new THREE.Mesh(bg, bar);
+    b.position.set(Math.cos(a) * R, H / 2, Math.sin(a) * R);
+    g.add(b);
+  }
+  for (const y of [0.05, H]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.05, 6, 20), bar);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = y;
+    g.add(ring);
+  }
+  const ghostMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthWrite: false, fog: false });
+  const ghost = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 1.1, 10), ghostMat);
+  body.position.y = 0.75;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), ghostMat);
+  head.position.y = 1.5;
+  ghost.add(body, head);
+  g.add(ghost);
+  const beamMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.55, 16, 12, 1, true), beamMat);
+  beam.position.y = 8;
+  g.add(beam);
+  const zone = new THREE.RingGeometry(1.45, 1.7, 40);
+  zone.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
+  const ring = new THREE.Mesh(zone, ringMat);
+  ring.position.y = 0.03;
+  g.add(ring);
+  if (name) {
+    const tag = makeNameTag('🔓 ' + name, color);
+    tag.position.y += 0.6;
+    g.add(tag);
+  }
+  g.userData = { ghost, ghostMat, beamMat, ringMat, ring };
+  return g;
+}
+
 export function makePile() {
   const g = new THREE.Group();
   const mat = M({ color: 0x77736a, roughness: 0.95 });

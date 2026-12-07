@@ -12,6 +12,7 @@ export const DIFFS = [
 export const COLORS = ['#e04848', '#3d8bff', '#3fcf6a', '#f2c230'];
 export const MS = { sleep: 0, alert: 1, hunt: 2, search: 3, ret: 4, patrol: 5, eat: 6, lurk: 7 };
 const num = (v) => (Number.isFinite(+v) ? +v : 0);
+const RESCUE_TIME = 1.2; // qafas yonida shuncha turilsa — do'st qutqariladi
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // ---------- Navigatsiya to'ri (A*) ----------
@@ -19,9 +20,9 @@ class Nav {
   constructor(world) {
     this.w = world;
     this.cs = 0.8;
-    this.x0 = -C.HALL_X;
+    this.x0 = -world.hx;
     this.z0 = C.EXIT_EDGE;
-    this.nx = Math.ceil((C.TUNNEL_END - this.x0) / this.cs);
+    this.nx = Math.ceil((world.te - this.x0) / this.cs);
     this.nz = Math.ceil((C.START_EDGE - this.z0) / this.cs);
     const n = this.nx * this.nz;
     this.stat = new Uint8Array(n);
@@ -183,7 +184,7 @@ class Nav {
     for (let i = 0; i < 40; i++) {
       const x = cx + (R() * 2 - 1) * rad, z = cz + (R() * 2 - 1) * rad;
       if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-      if (x < -C.HALL_X || x > C.HALL_X || z < C.EXIT_EDGE || z > C.START_EDGE) continue;
+      if (x < -this.w.hx || x > this.w.hx || z < C.EXIT_EDGE || z > C.START_EDGE) continue;
       if (!this.blockedAt(x, z)) return [x, z];
     }
     return null;
@@ -260,7 +261,7 @@ export class Room {
     if (!p || !this.world || (this.state !== 'play' && this.state !== 'ending' && this.state !== 'between')) return;
     p.send({
       t: 'sync', seed: this.seed, level: this.level, diff: this.diff,
-      players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, x: r2(q.x), y: r2(q.y), z: r2(q.z), st: q.caught ? 1 : q.escaped ? 2 : 0 })),
+      players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, x: r2(q.x), y: r2(q.y), z: r2(q.z), st: q.caught ? 1 : q.escaped ? 2 : 0, cx: q.cage?.x, cz: q.cage?.z })),
       keys: this.keyOwner.map(Boolean), n: this.keysTaken, door: this.doorOpen, piles: this.pileTaken,
       collapsed: [...this.collapsed].map((v, i) => (v ? i : -1)).filter((i) => i >= 0),
       bats: this.batTaken, xs: this.xTaken, secret: this.secretOpen, silver: this.silverOwner, amulet: !!p.amulet,
@@ -340,7 +341,7 @@ export class Room {
     let k = 0;
     for (const p of this.players.values()) {
       const s = this.world.spawns[k++ % 4];
-      Object.assign(p, { x: s.x, y: 0, z: s.z, ry: Math.PI, a: 0, alive: true, caught: false, escaped: false, inGame: true, vx: 0, vz: 0, stT: 0, hidden: false, l: 1, ly: 0, lp: 0 });
+      Object.assign(p, { x: s.x, y: 0, z: s.z, ry: Math.PI, a: 0, alive: true, caught: false, escaped: false, inGame: true, vx: 0, vz: 0, stT: 0, hidden: false, l: 1, ly: 0, lp: 0, cage: null, rescueT: 0, safeUntil: 0 });
       if (level === 1) p.amulet = false;
     }
     this.state = 'play';
@@ -370,12 +371,23 @@ export class Room {
       if (this.state === 'play') this.signal(p, m);
       return;
     }
+    if (m.t === 'chat') {
+      // o'yin ichidagi yozma chat (ushlanganlar ham yoza oladi)
+      if (this.state === 'lobby') return;
+      const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 100);
+      const now = Date.now();
+      if (!text || now - (p.chatAt || 0) < 700) return;
+      p.chatAt = now;
+      this.broadcast({ t: 'chat', id, name: p.name, color: p.color, text, dead: !p.alive });
+      return;
+    }
     if (m.t === 'voice') {
       // ratsiya: 4 soniyagacha ovoz (8 kHz, mu-law). Ushlanganlar ham gapira oladi.
       if (this.state === 'lobby' || typeof m.data !== 'string' || m.data.length > 120000) return;
       if (this.time - (p.voiceAt ?? -9) < 2) return;
       p.voiceAt = this.time;
-      for (const q of this.players.values()) if (q.id !== id) q.send({ t: 'voice', id, name: p.name, color: p.color, data: m.data });
+      const rate = m.r === 16000 ? 16000 : 8000;
+      for (const q of this.players.values()) if (q.id !== id) q.send({ t: 'voice', id, name: p.name, color: p.color, data: m.data, r: rate });
       if (this.state === 'play' && p.alive && !p.hidden) this.noise('voice', p.x, p.z, id);
       return;
     }
@@ -480,7 +492,7 @@ export class Room {
         this.pending.push({ at: this.time + t, k: g === 0 ? 'stoneDry' : 'stone', x, z });
         return;
       }
-      if (y > C.CEIL_Y - 0.2) { y = C.CEIL_Y - 0.2; vy = -Math.abs(vy) * 0.3; }
+      if (y > this.world.ceil - 0.2) { y = this.world.ceil - 0.2; vy = -Math.abs(vy) * 0.3; }
     }
   }
 
@@ -556,7 +568,7 @@ export class Room {
     }
     if (p.z >= C.START_EDGE) return p.z - C.START_EDGE;
     if (p.z <= C.EXIT_EDGE) return C.EXIT_EDGE - p.z;
-    if (this.secretOpen && p.x < -C.HALL_X + 0.2) return -C.HALL_X - p.x;
+    if (this.secretOpen && p.x < -this.world.hx + 0.2) return -this.world.hx - p.x;
     return 9;
   }
 
@@ -579,8 +591,46 @@ export class Room {
     }
     p.alive = false;
     p.caught = true;
-    this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i });
+    p.cage = this.pickCage(p);
+    p.rescueT = 0;
+    this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i, cx: p.cage.x, cz: p.cage.z });
     this.checkEnd();
+  }
+
+  // Ushlangan o'yinchi qafasi: tirik do'stlardan ~12 m nariroqdagi, monstrlardan uzoq xavfsiz platforma
+  pickCage(p) {
+    const alive = [...this.players.values()].filter((q) => q.alive && q.id !== p.id);
+    const cages = [...this.players.values()].filter((q) => q.cage).map((q) => q.cage);
+    const cabinP = new Set(this.world.cabins.map((c) => c.pi));
+    let best = null, bs = 1e9;
+    this.world.platforms.forEach((pl, i) => {
+      if (pl.cracked || this.collapsed[i] || cabinP.has(i) || pl.r < 1 || pl.r > C.ROWS - 2) return;
+      if (cages.some((c) => Math.hypot(c.x - pl.x, c.z - pl.z) < 3)) return;
+      const dm = Math.min(99, ...this.monsters.map((mm) => Math.hypot(mm.x - pl.x, mm.z - pl.z)));
+      const da = alive.length ? Math.min(...alive.map((q) => Math.hypot(q.x - pl.x, q.z - pl.z))) : 12;
+      const score = Math.abs(da - 12) + (dm < 10 ? 25 : 0) + this.R() * 4;
+      if (score < bs) { bs = score; best = pl; }
+    });
+    return best ? { x: r2(best.x), z: r2(best.z) } : { x: 0, z: C.START_EDGE + 2 };
+  }
+
+  // Tirik o'yinchi qafas yonida turdi -> do'sti qaytadi
+  rescue(p, by) {
+    const { x, z } = p.cage;
+    Object.assign(p, { alive: true, caught: false, cage: null, rescueT: 0, x, z, y: 0, vx: 0, vz: 0, hidden: false, safeUntil: this.time + 2.5 });
+    this.broadcast({ t: 'ev', e: 'rescued', id: p.id, name: p.name, by: by.id, byName: by.name, x, z });
+    this.noise('rescue', x, z, null);
+  }
+
+  tickRescue(dt) {
+    for (const p of this.players.values()) {
+      if (!p.caught || !p.cage) continue;
+      const by = [...this.players.values()].find((q) => q.alive && !q.away && q.y > -0.2 && Math.hypot(q.x - p.cage.x, q.z - p.cage.z) < 1.7);
+      if (by) {
+        p.rescueT += dt;
+        if (p.rescueT >= RESCUE_TIME) this.rescue(p, by);
+      } else p.rescueT = Math.max(0, p.rescueT - dt * 2);
+    }
   }
 
   repath(m, x, z) {
@@ -623,7 +673,7 @@ export class Room {
       const p = alive.length && R() < 0.55 ? alive[Math.floor(R() * alive.length)] : null;
       pt = p
         ? this.nav.randomFree(R, p.x, p.z, 10)
-        : this.nav.randomFree(R, (R() - 0.5) * 2 * (C.HALL_X - 3), C.EXIT_EDGE + R() * (C.START_EDGE - C.EXIT_EDGE), 4);
+        : this.nav.randomFree(R, (R() - 0.5) * 2 * (this.world.hx - 3), C.EXIT_EDGE + R() * (C.START_EDGE - C.EXIT_EDGE), 4);
     }
     if (pt) this.repath(m, pt[0], pt[1]);
   }
@@ -720,7 +770,7 @@ export class Room {
     if (m.state !== 'eat' && m.state !== 'sleep' && m.state !== 'alert') {
       const grab = (this.level >= 3 || this.diff === 2) && (m.state === 'hunt' || m.state === 'search' || m.state === 'lurk' || m.state === 'patrol');
       for (const p of this.players.values()) {
-        if (!p.alive || p.hidden) continue;
+        if (!p.alive || p.hidden || this.time < p.safeUntil) continue;
         const d = Math.hypot(p.x - m.x, p.z - m.z);
         let got = false;
         if (p.y <= C.WATER_Y + 0.12) got = d < this.catchR;
@@ -730,7 +780,7 @@ export class Room {
     } else if (m.state === 'sleep' || m.state === 'alert') {
       // uyasiga suzib kelgan odamni baribir ushlaydi
       for (const p of this.players.values()) {
-        if (p.alive && !p.hidden && p.y <= C.WATER_Y + 0.12 && Math.hypot(p.x - m.x, p.z - m.z) < this.catchR) { this.catchPlayer(m, p); break; }
+        if (p.alive && !p.hidden && this.time >= p.safeUntil && p.y <= C.WATER_Y + 0.12 && Math.hypot(p.x - m.x, p.z - m.z) < this.catchR) { this.catchPlayer(m, p); break; }
       }
     }
   }
@@ -806,15 +856,16 @@ export class Room {
     if (!this.secretOpen && this.silverOwner) {
       const p = this.players.get(this.silverOwner);
       const sz = this.world.secret.z;
-      if (p && p.alive && p.x < -C.HALL_X + 2.6 && Math.abs(p.z - sz) < 3) {
+      if (p && p.alive && p.x < -this.world.hx + 2.6 && Math.abs(p.z - sz) < 3) {
         this.secretOpen = true;
         this.world.secretOpen = true;
         this.silverOwner = null;
         this.broadcast({ t: 'ev', e: 'secret', id: p.id, name: p.name });
-        this.noise('gate', -C.HALL_X + 1, sz, null);
+        this.noise('gate', -this.world.hx + 1, sz, null);
       }
     }
     for (const m of this.monsters) this.tickMonster(m, dt);
+    if (this.state === 'play') this.tickRescue(dt);
     const cr = [];
     for (let i = 0; i < this.crack.length; i++) if (this.crack[i] > 0.01) cr.push([i, r2(this.crack[i] / C.CRACK_TIME)]);
     this.broadcast({

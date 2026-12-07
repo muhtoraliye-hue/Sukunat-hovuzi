@@ -31,6 +31,33 @@ async function api(method, body, timeoutMs = 15000) {
   return r.json();
 }
 
+// ---------- Statistika (server beradi) ----------
+let statsSource = () => null;
+export function setStatsSource(fn) { statsSource = fn; }
+const SHORT = (n) => `🕯 Ko'r monstrlar hovuzi — 1-4 kishilik online horror. 👥 ${n} kishi o'ynagan`;
+
+// Jami son bot profilidagi qisqa tavsifda saqlanadi (Render fayllarni o'chirsa ham yo'qolmaydi)
+export async function loadTotal() {
+  if (!TOKEN) return 0;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const r = await api('getMyShortDescription', {});
+      const m = /👥\s*(\d+)/.exec(r?.result?.short_description || '');
+      return m ? parseInt(m[1], 10) : 0;
+    } catch {
+      await sleep(5000);
+    }
+  }
+  return 0;
+}
+
+let lastSaved = -1;
+export async function saveTotal(n) {
+  if (!TOKEN || n === lastSaved) return;
+  const r = await api('setMyShortDescription', { short_description: SHORT(n) });
+  if (r?.ok) lastSaved = n;
+}
+
 const why = (e) => [e?.message, e?.cause?.code || e?.cause?.message].filter(Boolean).join(' / ');
 
 function gameUrl(room) {
@@ -44,9 +71,16 @@ export async function handleUpdate(u) {
   const base = cmd.split('@')[0];
   if (base !== '/start' && base !== '/play') return;
   const room = /^[A-Z]{4}$/.test(payload || '') ? payload : '';
+  const st = statsSource();
+  let live = '';
+  if (st) {
+    live = `\n\n🟢 Hozir online: <b>${st.on}</b> · 🎮 O'ynayapti: <b>${st.pl}</b>\n👥 Jami <b>${st.tot}</b> kishi hovuzga tushgan.`;
+    if (st.wait > 0) live += `\n⚡ <b>${st.wait}</b> kishi tezkor o'yinda sherik kutyapti — sen ham kir!`;
+    else live += st.pl > 0 ? '\nSen ham kir — ular yolg\'iz qolmasin!' : '\nBirinchi bo\'lib kir va do\'stlaringni chaqir!';
+  }
   const text = room
     ? `🕯 Do'sting seni <b>${room}</b> xonasiga chaqiryapti.\n\nUlar ko'r... lekin hammasini eshitadi. Suvga tegma.`
-    : "🕯 <b>SUKUNAT</b> — 1-4 kishilik horror o'yin.\n\nKatta hovuz. Ko'r monstrlar. Ular faqat <b>suv tovushini</b> eshitadi.\nPlatformadan platformaga sakra, 3 ta kalitni top va chiqib ket.\n\nSuvga tushib ketsang — tezda chiq. Ular shamoldek tez.";
+    : "🕯 <b>SUKUNAT</b> — 1-4 kishilik horror o'yin.\n\nQorong'i hovuz, yerto'la va tunnel. Ko'r monstrlar faqat <b>tovushni</b> eshitadi.\nFonarik bilan yo'l top, kalitlarni yig' va chiqib ket.\n\nSuvga tushib ketsang — tezda chiq. Ular shamoldek tez." + live;
   for (let i = 0; i < 3; i++) {
     try {
       await api('sendMessage', {

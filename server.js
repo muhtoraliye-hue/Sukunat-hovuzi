@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptUpgrade } from './ws.js';
 import { Room } from './room.js';
-import { bot, startBot, handleUpdate, publicConfig } from './bot.js';
+import { bot, startBot, handleUpdate, publicConfig, setStatsSource, loadTotal, saveTotal } from './bot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = __dirname;
@@ -35,6 +35,14 @@ const server = http.createServer((req, res) => {
   if (p === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain' });
     return res.end(`ok rooms=${rooms.size} players=${clients.size}`);
+  }
+  if (p === '/stats') {
+    // menyudagi "hozir online / jami kirganlar" uchun (har 8 soniyada so'raladi)
+    const v = String(url.searchParams.get('v') || '').slice(0, 40);
+    if (v) visitors.set(v, Date.now());
+    if (url.searchParams.get('hi') === '1') countVisitor(v, url.searchParams.get('u'));
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+    return res.end(JSON.stringify(liveStats()));
   }
   if (p === '/config.json') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -124,10 +132,66 @@ function makeRoom(pub) {
   return r;
 }
 
+// ---------- Statistika: hozir online, o'ynayotganlar, jami kirganlar ----------
+// Jami son fayldan va bot profilidagi qisqa tavsifdan tiklanadi (Render qayta yuklanganda fayl o'chib ketadi).
+const STATS_FILE = path.join(__dirname, '.stats.json');
+const visitors = new Map(); // menyudagi tashrifchilar: vid -> oxirgi ko'rinish vaqti
+const counted = new Set();  // shu ish davomida sanalganlar (takrorlanmasin)
+let totalBase = 0, totalInc = 0, statsDirty = false, savedAt = 0;
+try { totalBase = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')).total | 0; } catch {}
+const total = () => totalBase + totalInc;
+
+function countVisitor(vid, uid) {
+  const keys = [vid && 'v' + vid, uid && /^\d{1,15}$/.test(uid) && 'u' + uid].filter(Boolean);
+  if (!keys.length || keys.some((k) => counted.has(k))) return;
+  for (const k of keys) counted.add(k);
+  totalInc++;
+  statsDirty = true;
+}
+
+function liveStats() {
+  const now = Date.now();
+  const on = new Set();
+  for (const [v, t] of visitors) {
+    if (now - t > 20000) visitors.delete(v);
+    else on.add(v);
+  }
+  for (const c of clients.values()) if (c.ws) on.add(c.vid || c.id);
+  let pl = 0, wait = 0;
+  for (const r of rooms.values()) {
+    const n = [...r.players.values()].filter((p) => !p.away).length;
+    if (r.state === 'lobby') { if (r.pub) wait += n; } else pl += n;
+  }
+  return { on: on.size, pl, wait, tot: total() };
+}
+setStatsSource(liveStats);
+
+async function saveStats(force = false) {
+  if (!statsDirty && !force) return;
+  statsDirty = false;
+  try { fs.writeFileSync(STATS_FILE, JSON.stringify({ total: total() })); } catch {}
+  // bot profiliga ham yozamiz (kamida 5 daqiqada bir marta)
+  if (force || Date.now() - savedAt > 5 * 60000) {
+    savedAt = Date.now();
+    try { await saveTotal(total()); } catch {}
+  }
+}
+setInterval(() => saveStats(), 60000);
+const reloadTotal = () => loadTotal().then((n) => { if (n > totalBase) totalBase = n; }).catch(() => {});
+reloadTotal();
+setTimeout(reloadTotal, 90000); // eski nusxa o'chayotganda yozgan sonni ham olamiz
+// Render yangi versiyani yuklashdan oldin SIGTERM yuboradi — sonni saqlab qolamiz
+process.on('SIGTERM', () => {
+  statsDirty = true;
+  saveStats(true).finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), 4000);
+});
+
 function handle(c, m) {
   switch (m.t) {
     case 'hello':
       c.name = cleanName(m.name);
+      if (m.vid) c.vid = String(m.vid).slice(0, 40);
       break;
     case 'create':
       leaveRoom(c);

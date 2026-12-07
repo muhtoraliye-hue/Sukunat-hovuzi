@@ -6,6 +6,7 @@ import { Sfx } from './audio.js';
 import { Input } from './input.js';
 import { Voice } from './voice.js';
 import { SERVER_URL } from './config.js';
+import { mapForLevel } from './world.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -73,6 +74,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 nameInput.value = store.get('sk_name') || tgUser?.first_name || '';
+// Shu qurilmaning doimiy belgisi (online sonini to'g'ri sanash uchun)
+const VID = store.get('sk_vid') || (() => { const v = Math.random().toString(36).slice(2, 12); store.set('sk_vid', v); return v; })();
 {
   const d = parseInt(store.get('sk_diff') ?? '1', 10);
   myDiff = d >= 0 && d <= 2 ? d : 1;
@@ -160,6 +163,30 @@ const hud = {
     $('#b-talk').classList.toggle('rec', !!on);
     if (on) $('#talk-left').textContent = left.toFixed(1);
   },
+  setRescue(p, name = '') {
+    const el = $('#rescue');
+    if (p < 0) {
+      if (this._resc) { el.classList.remove('on'); this._resc = false; }
+      return;
+    }
+    this._resc = true;
+    el.classList.add('on');
+    $('#rescue-name').textContent = name;
+    $('#rescue-fill').style.transform = `scaleX(${p.toFixed(3)})`;
+  },
+  chat(m) {
+    const box = $('#chatlog');
+    const el = document.createElement('div');
+    el.className = 'cl';
+    const b = document.createElement('b');
+    b.style.color = m.color || '#fff';
+    b.textContent = (m.dead ? '💀 ' : '') + m.name + ': ';
+    el.append(b, document.createTextNode(m.text));
+    box.append(el);
+    while (box.children.length > 6) box.firstChild.remove();
+    setTimeout(() => el.classList.add('out'), 12000);
+    setTimeout(() => el.remove(), 12600);
+  },
   setClimb(b) {
     if (b === this._climb) return;
     this._climb = b;
@@ -198,6 +225,8 @@ const hud = {
     this.setHidden(false);
     this.setEdge(false);
     this.setTalk(false);
+    this.setRescue(-1);
+    $('#chatlog').innerHTML = '';
   },
 };
 
@@ -297,7 +326,7 @@ function online() {
   const c = new OnlineConn(SERVER_WS);
   conn = c;
   wire(c);
-  c.send({ t: 'hello', name: playerName() });
+  c.send({ t: 'hello', name: playerName(), vid: VID });
   loading(true);
   return c;
 }
@@ -323,7 +352,7 @@ function onMsg(m) {
         // server bizni unutib qo'ygan (45 soniyadan ko'p o'tdi yoki server qayta yongan)
         netStatus('online');
         loading(false);
-        conn?.send({ t: 'hello', name: playerName() });
+        conn?.send({ t: 'hello', name: playerName(), vid: VID });
         if (game || room) {
           stopGame();
           room = null;
@@ -369,7 +398,7 @@ function onMsg(m) {
     case 'stage':
       // bosqich o'tildi — 4 soniyadan keyin keyingisi boshlanadi
       if (game) {
-        hud.banner(`✅ ${m.done}-BOSQICH O'TILDI`, m.next >= 10 ? 'Keyingisi — oxirgi, eng dahshatli bosqich...' : `Tayyorlaning: ${m.next}-bosqich boshlanmoqda...`, 'win');
+        hud.banner(`✅ ${m.done}-BOSQICH O'TILDI`, m.next >= 10 ? `Keyingisi — oxirgi, eng dahshatli bosqich: ${mapForLevel(m.next).name}...` : `Tayyorlaning: ${m.next}-bosqich — ${mapForLevel(m.next).name}`, 'win');
         sfx.chime();
         haptic('success');
       }
@@ -385,6 +414,12 @@ function onMsg(m) {
       break;
     case 'voice':
       game?.onVoice(m);
+      break;
+    case 'chat':
+      if (game) {
+        hud.chat(m);
+        if (m.id !== myId) sfx.click?.();
+      }
       break;
     default:
       game?.onMessage(m);
@@ -410,10 +445,10 @@ function beginGame(m, resumed = false) {
   document.body.classList.toggle('solo', !conn?.online);
   game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic, voice });
   if (!resumed) {
-    const L = m.level || 1, nk = game.world.keys.length, dn = DIFF_NAMES[m.diff ?? 1];
-    if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${dn} · ${nk} ta kalitni toping`, 'intro');
-    else if (L >= 10) hud.banner('10-BOSQICH', `Oxirgi va eng dahshatlisi. ${game.world.monsters.length} ta monstr...`, 'dead');
-    else hud.banner(`${L}-BOSQICH`, `${dn} · ${nk} ta kalit · ${game.world.monsters.length} ta monstr`, 'intro');
+    const L = m.level || 1, nk = game.world.keys.length, dn = DIFF_NAMES[m.diff ?? 1], mn = game.world.mapName;
+    if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${mn} · ${dn} · ${nk} ta kalitni toping`, 'intro');
+    else if (L >= 10) hud.banner('10-BOSQICH', `${mn}. Oxirgi va eng dahshatlisi. ${game.world.monsters.length} ta monstr...`, 'dead');
+    else hud.banner(`${L}-BOSQICH · ${mn.toUpperCase()}`, `${dn} · ${nk} ta kalit · ${game.world.monsters.length} ta monstr`, 'intro');
     setTimeout(() => game && hud.banner(null), 3000);
   }
   endPending = false;
@@ -547,7 +582,97 @@ tap('#b-menu', () => leave());
 $('#b-exit').addEventListener('click', () => confirmLeave());
 $('#code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); });
 $('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#b-join').click(); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && screen === 'game' && !document.pointerLockElement) confirmLeave(); });
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'Enter' && screen === 'game' && conn?.online) { e.preventDefault(); openChat(); return; }
+  if (e.key === 'Escape' && screen === 'game' && !document.pointerLockElement) confirmLeave();
+});
+
+// ---------- Chat (o'yin ichida; ushlanganlar ham yoza oladi) ----------
+const chatBox = $('#chatbox'), chatIn = $('#chat-in');
+function openChat() {
+  if (!game || !conn?.online) return;
+  input.release();
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  chatBox.classList.remove('hidden');
+  setTimeout(() => chatIn.focus(), 30);
+}
+function closeChat() {
+  chatBox.classList.add('hidden');
+  chatIn.value = '';
+  chatIn.blur();
+}
+function sendChat(text) {
+  text = String(text || '').trim();
+  if (text && conn?.online) conn.send({ t: 'chat', text });
+  closeChat();
+}
+chatBox.addEventListener('submit', (e) => { e.preventDefault(); sendChat(chatIn.value); });
+chatIn.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeChat(); });
+$('#chat-x').addEventListener('click', closeChat);
+document.querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => sendChat(b.dataset.say)));
+$('#b-chat').addEventListener('click', openChat);
+
+// ---------- "Hozir online / jami kirganlar" (menyuda) ----------
+const HTTP_BASE = SERVER_URL ? SERVER_URL.replace(/^ws/, 'http').replace(/\/ws\/?$/, '') : '';
+let hiPending = !store.get('sk_seen');
+if (hiPending && tg?.CloudStorage && tg.isVersionAtLeast?.('6.9')) {
+  // boshqa telefonda kirgan bo'lsa ham qayta sanalmasin
+  try { tg.CloudStorage.getItem('sk_seen', (err, v) => { if (!err && v) { hiPending = false; store.set('sk_seen', '1'); } }); } catch {}
+}
+let live = null, liveI = 0;
+async function pollStats() {
+  if (document.visibilityState === 'hidden' || screen === 'game') return;
+  let q = `?v=${encodeURIComponent(VID)}`;
+  const hi = hiPending;
+  if (hi) q += `&hi=1&u=${encodeURIComponent(tgUser?.id || '')}`;
+  try {
+    const r = await fetch(HTTP_BASE + '/stats' + q, { cache: 'no-store' });
+    if (!r.ok) throw 0;
+    const st = await r.json();
+    if (hi) {
+      hiPending = false;
+      store.set('sk_seen', '1');
+      try { tg?.CloudStorage?.setItem('sk_seen', '1', () => {}); } catch {}
+    }
+    renderLive(st);
+  } catch {
+    $('#live').classList.add('hidden');
+    $('#lv-msg').textContent = '';
+  }
+}
+function liveMsgs() {
+  const st = live, m = [];
+  const others = Math.max(0, st.on - 1);
+  if (st.wait > 0) m.push(`⚡ ${st.wait} kishi tezkor o'yinda sherik kutyapti — sen ham kir!`);
+  if (st.pl > 0) m.push(`🎮 Hozir ${st.pl} kishi monstrlardan qochyapti. Sen ham qo'shil!`);
+  if (others > 0) m.push(`🟢 Sen bilan birga yana ${others} kishi online. Tezkor o'yinni bos!`);
+  if (st.tot > 0) m.push(`👥 ${st.tot} kishi allaqachon hovuzga tushgan. Sen-chi? 😈`);
+  if (!st.wait && !st.pl && !others) m.push("🕯 Hovuz hozircha jim... Birinchi bo'lib kir va do'stlaringni chaqir!");
+  return m;
+}
+function showLiveMsg() {
+  if (!live) return;
+  const m = liveMsgs();
+  const el = $('#lv-msg');
+  el.classList.remove('in');
+  void el.offsetWidth;
+  el.textContent = m[liveI % m.length];
+  el.classList.add('in');
+}
+function renderLive(st) {
+  const first = !live;
+  live = st;
+  $('#live').classList.remove('hidden');
+  $('#lv-on').textContent = st.on;
+  $('#lv-pl').textContent = st.pl;
+  $('#lv-tot').textContent = st.tot;
+  $('#b-quick').classList.toggle('hot', st.wait > 0);
+  if (first) showLiveMsg();
+}
+setTimeout(pollStats, 700);
+setInterval(pollStats, 8000);
+setInterval(() => { liveI++; showLiveMsg(); }, 4500);
 
 // Har qanday birinchi teginish — ovozni yoqadi (brauzer talabi)
 addEventListener('pointerdown', () => sfx.unlock());
