@@ -10,6 +10,12 @@ const INTERP = 110;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const r2 = (v) => Math.round(v * 100) / 100;
 const lerpAng = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+export const SIGNALS = [
+  { e: '👉', t: 'Bu yoqqa!' },
+  { e: '👹', t: 'Monstr bor!' },
+  { e: '🤫', t: 'Jim turing!' },
+  { e: '🔑', t: 'Kalit shu yerda!' },
+];
 const NOISE_LEVEL = { splash: 1, hop: 0.55, wade: 0.5, climb: 0.45, land: 0.3, run: 0.18 };
 
 function sample(buf, t) {
@@ -47,6 +53,9 @@ export class Game {
     this.camMode = 'tp';
     this.spectate = null;
     this.stones = [];
+    this.markers = [];
+    this.sigTex = [];
+    this.sigAt = -9;
     this.pending = new Map();
     this.buildScene();
     this.players = new Map();
@@ -486,6 +495,22 @@ export class Game {
       case 'restore':
         this.collapsed[e.i] = 0;
         break;
+      case 'sig': {
+        const S = SIGNALS[e.k];
+        if (!S) break;
+        this.addMarker(e.x, e.z, e.k, e.color || '#ffffff');
+        const who = e.id === this.myId ? 'Siz' : e.name;
+        this.hud.toast(`${S.e} ${who}: ${S.t}`, e.k === 1 ? 'danger' : '');
+        this.sfx.ping(e.k === 1);
+        if (e.id !== this.myId) this.haptic('light');
+        break;
+      }
+      case 'away':
+        if (e.id !== this.myId) this.hud.toast(`📡 ${e.name}: aloqa uzildi...`, '');
+        break;
+      case 'back':
+        if (e.id !== this.myId) this.hud.toast(`✅ ${e.name} qaytdi`, 'good');
+        break;
       case 'left': {
         const pl = this.players.get(e.id);
         if (pl) {
@@ -498,6 +523,102 @@ export class Game {
         break;
       }
     }
+  }
+
+  // Qayta ulangandan keyin serverdagi holatni qo'llash
+  applySync(m, placeMe) {
+    m.keys.forEach((taken, i) => {
+      if (taken && !this.keyTaken[i]) {
+        this.keyTaken[i] = true;
+        if (this.keyObjs[i]) this.keyObjs[i].visible = false;
+      }
+    });
+    this.keysTaken = m.n;
+    this.hud.setKeys(m.n, C.KEYS);
+    if (m.door && !this.doorOpen) {
+      this.doorOpen = true;
+      this.doorLamp.material.color.set(0x2aff6a);
+    }
+    m.piles.forEach((taken, i) => {
+      if (taken) {
+        this.pileTaken[i] = true;
+        if (this.pileObjs[i]) this.pileObjs[i].visible = false;
+      }
+    });
+    this.collapsed.fill(0);
+    for (const i of m.collapsed) this.collapsed[i] = 1;
+    const ids = new Set(m.players.map((p) => p.id));
+    for (const [id, pl] of this.players) {
+      if (!ids.has(id)) { this.scene.remove(pl.model); this.players.delete(id); }
+    }
+    for (const p of m.players) {
+      const pl = this.players.get(p.id);
+      if (pl && p.id !== this.myId) pl.st = p.st;
+    }
+    const mine = m.players.find((p) => p.id === this.myId);
+    if (mine) {
+      const me = this.me;
+      if (placeMe) {
+        me.x = mine.x; me.y = mine.y; me.z = mine.z;
+        me.vx = me.vy = me.vz = 0;
+      }
+      if (mine.st !== 0 && me.alive) {
+        me.alive = false;
+        me.climb = null;
+        me.escaped = mine.st === 2;
+        this.hud.setClimb(false);
+        this.hud.banner(mine.st === 1 ? 'USHLANDINGIZ' : 'QOCHIB QUTULDINGIZ', mine.st === 1 ? "Siz yo'qligingizda monstr topib oldi" : '', mine.st === 1 ? 'dead' : 'win');
+        setTimeout(() => this.hud.banner(null), 2600);
+      }
+    }
+    this.refreshPlayers();
+  }
+
+  // Jamoa signali: kamera qaragan nuqtani belgilaydi
+  sendSignal(k) {
+    if (this.time - this.sigAt < 0.9) return;
+    this.sigAt = this.time;
+    const cam = this.camera, d = new THREE.Vector3();
+    cam.getWorldDirection(d);
+    let x, z;
+    if (d.y < -0.03) {
+      const t = (0 - cam.position.y) / d.y;
+      if (t > 0 && t < 45) { x = cam.position.x + d.x * t; z = cam.position.z + d.z * t; }
+    }
+    if (x === undefined) { x = cam.position.x + d.x * 12; z = cam.position.z + d.z * 12; }
+    x = clamp(x, -C.HALL_X, C.HALL_X);
+    z = clamp(z, C.Z_END, C.Z_START);
+    this.conn.send({ t: 'sig', k, x: r2(x), z: r2(z) });
+  }
+
+  addMarker(x, z, k, color) {
+    if (!this.sigTex[k]) {
+      this.sigTex[k] = textTexture(SIGNALS[k].e, { font: '92px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui, sans-serif', w: 128, h: 128, stroke: null });
+    }
+    this.beamGeo ||= new THREE.CylinderGeometry(0.06, 0.06, 7, 6, 1, true);
+    if (!this.ringGeo) {
+      this.ringGeo = new THREE.RingGeometry(0.55, 0.75, 32);
+      this.ringGeo.rotateX(-Math.PI / 2);
+    }
+    const g = new THREE.Group();
+    const beam = new THREE.Mesh(this.beamGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    beam.position.y = 2.5;
+    const ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, fog: false, depthWrite: false }));
+    ring.position.y = (groundAt(this.world, x, z, this.collapsed) === 0 ? 0 : C.WATER_Y) + 0.04;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.sigTex[k], transparent: true, depthTest: false, depthWrite: false, fog: false }));
+    sp.scale.set(1.3, 1.3, 1);
+    sp.position.y = 4.4;
+    sp.renderOrder = 11;
+    g.add(beam, ring, sp);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.markers.push({ g, t: 0, beam, ring, sp });
+    while (this.markers.length > 8) this.removeMarker(this.markers.shift());
+  }
+
+  removeMarker(mk) {
+    this.scene.remove(mk.g);
+    for (const o of [mk.beam, mk.ring, mk.sp]) o.material.dispose();
   }
 
   // ================= O'YINCHI =================
@@ -769,6 +890,8 @@ export class Game {
   update(dt, now) {
     const me = this.me;
     if (this.input.consume('cam')) this.camMode = this.camMode === 'tp' ? 'fp' : 'tp';
+    const sk = this.input.consumeSig();
+    if (sk >= 0) this.sendSignal(sk);
     if (me.alive) this.stepMe(dt);
     else this.stepSpectator(dt);
     if (me.alive) {
@@ -874,6 +997,20 @@ export class Game {
   }
 
   updateEffects(dt) {
+    for (let i = this.markers.length - 1; i >= 0; i--) {
+      const mk = this.markers[i];
+      mk.t += dt;
+      const fade = Math.min(1, Math.max(0, 5 - mk.t));
+      mk.sp.position.y = 4.4 + Math.sin(mk.t * 4) * 0.15;
+      mk.ring.scale.setScalar(1 + (mk.t % 1) * 0.6);
+      mk.ring.material.opacity = 0.85 * (1 - (mk.t % 1)) * fade;
+      mk.beam.material.opacity = 0.55 * fade;
+      mk.sp.material.opacity = fade;
+      if (mk.t >= 5) {
+        this.removeMarker(mk);
+        this.markers.splice(i, 1);
+      }
+    }
     for (const r of this.ripples) {
       if (r.t >= 1) continue;
       r.t += dt / r.life;
@@ -1016,6 +1153,9 @@ export class Game {
       }
     });
     for (const t of textures) t.dispose();
+    for (const t of this.sigTex) t?.dispose();
+    this.beamGeo?.dispose();
+    this.ringGeo?.dispose();
     this.renderer.renderLists?.dispose?.();
   }
 }

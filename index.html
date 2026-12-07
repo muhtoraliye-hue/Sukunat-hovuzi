@@ -23,6 +23,13 @@
   <button class="tbtn" id="b-throw" data-act="throw">🪨<span class="cnt">3</span></button>
   <button class="tbtn small" id="b-cam" data-act="cam">👁</button>
   <button class="tbtn small hidden" id="b-next" data-act="next">▶</button>
+  <button class="tbtn small" id="b-sig" data-act="sigmenu" aria-label="Signal">💬</button>
+  <div id="sig-menu" class="hidden">
+    <button class="sbtn" data-sig="0">👉 Bu yoqqa!</button>
+    <button class="sbtn danger" data-sig="1">👹 Monstr bor!</button>
+    <button class="sbtn" data-sig="2">🤫 Jim turing!</button>
+    <button class="sbtn" data-sig="3">🔑 Kalit shu yerda!</button>
+  </div>
 </div>
 
 <!-- O'yin HUD -->
@@ -37,7 +44,8 @@
   <div id="toasts"></div>
   <div id="banner"><h2></h2><p></p></div>
   <div id="spec" class="hidden">👁 Kuzatilmoqda: <b id="spec-name"></b> <span id="spec-hint"></span></div>
-  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera</div>
+  <div id="aim"></div>
+  <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera · 1–4 — signal</div>
 </div>
 
 <!-- Menyu -->
@@ -64,6 +72,7 @@
         <li>💀 Suvda qolib ketsangiz — ushlanasiz. Keyin do'stlaringizni kuzatasiz.</li>
         <li>🔑 3 ta kalitni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>
         <li>🪨 Tosh oting — monstrlarni boshqa tomonga chalg'iting. Platformalarda tosh uyumlari bor.</li>
+        <li>💬 Signal bering: "Bu yoqqa!", "Monstr bor!" — do'stlaringiz ekranida belgi chiqadi. Ushlanganlar ham signal bera oladi.</li>
         <li>⚠️ Yoriq platformalar 1.5 soniyada cho'kib ketadi.</li>
         <li>🤫 Joystikni oz surib yursangiz — jim. Yugursangiz — yaqindagi monstr eshitadi.</li>
         <li>😈 Har kalit topilgan sari monstrlar uyg'onib, hovuzni aylana boshlaydi.</li>
@@ -81,6 +90,7 @@
     <button class="btn" id="b-invite">📨 Do'stlarni chaqirish</button>
     <div id="l-players" class="slots"></div>
     <p class="small" id="l-hint">1 dan 4 kishigacha o'ynash mumkin</p>
+    <p class="auto" id="l-auto"></p>
     <button class="btn primary" id="b-start">▶ BOSHLASH</button>
     <button class="btn ghost" id="b-leave">← Chiqish</button>
   </div>
@@ -97,6 +107,7 @@
   </div>
 </div>
 
+<div id="netbar" class="hidden"><span class="spin small"></span> Aloqa uzildi — qayta ulanmoqda...</div>
 <div id="loading" class="hidden"><div class="spin"></div><p>Ulanmoqda...</p></div>
 <div id="gtoast"></div>
 

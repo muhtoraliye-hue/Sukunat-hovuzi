@@ -8,6 +8,7 @@ export class Input {
     this.lookDX = 0;
     this.lookDY = 0;
     this.flags = { jump: false, throw: false, cam: false, next: false };
+    this.sig = -1;
     this.keys = new Set();
     this.touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     this.joyId = null;
@@ -24,6 +25,17 @@ export class Input {
     return v;
   }
 
+  consumeSig() {
+    const k = this.sig;
+    this.sig = -1;
+    return k;
+  }
+
+  sigMenu(open) {
+    const m = document.getElementById('sig-menu');
+    if (m) m.classList.toggle('hidden', open === undefined ? !m.classList.contains('hidden') : !open);
+  }
+
   consumeLook() {
     const l = { dx: this.lookDX * this.sens, dy: this.lookDY * this.sens };
     this.lookDX = this.lookDY = 0;
@@ -34,6 +46,8 @@ export class Input {
     this.move.x = this.move.y = 0;
     this.lookDX = this.lookDY = 0;
     for (const k in this.flags) this.flags[k] = false;
+    this.sig = -1;
+    this.sigMenu(false);
     this.keys.clear();
     this.joyId = this.lookId = null;
     this._hideJoy();
@@ -54,6 +68,7 @@ export class Input {
       if (e.code === 'KeyE' || e.code === 'KeyF') this.flags.throw = true;
       if (e.code === 'KeyC' || e.code === 'KeyV') this.flags.cam = true;
       if (e.code === 'Tab') { this.flags.next = true; e.preventDefault(); }
+      if (/^Digit[1-4]$/.test(e.code)) this.sig = Number(e.code.slice(5)) - 1;
       kb();
     });
     addEventListener('keyup', (e) => {
@@ -90,7 +105,20 @@ export class Input {
     const R = 58;
     layer.addEventListener('pointerdown', (e) => {
       if (!this.enabled) return;
+      const sb = e.target.closest('[data-sig]');
+      if (sb) {
+        e.preventDefault();
+        this.sig = Number(sb.dataset.sig);
+        this.sigMenu(false);
+        return;
+      }
       const btn = e.target.closest('[data-act]');
+      if (btn && btn.dataset.act === 'sigmenu') {
+        e.preventDefault();
+        this.sigMenu();
+        return;
+      }
+      this.sigMenu(false);
       if (btn) {
         e.preventDefault();
         this.flags[btn.dataset.act] = true;

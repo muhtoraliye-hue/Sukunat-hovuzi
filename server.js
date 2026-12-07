@@ -1,5 +1,6 @@
 // SUKUNAT server: statik fayllar + WebSocket xonalar + Telegram bot
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,7 +77,9 @@ const server = http.createServer((req, res) => {
 
 // ---------- O'yinchilar va xonalar ----------
 const rooms = new Map();
-const clients = new Map();
+const clients = new Map();  // id  -> o'yinchi
+const sessions = new Map(); // sid -> o'yinchi (qayta ulanish uchun maxfiy kalit)
+const GRACE_MS = 45000;     // aloqa uzilsa, o'yinchini shuncha kutamiz
 let nextId = 1;
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -151,27 +154,73 @@ function handle(c, m) {
   }
 }
 
+function newClient(ws) {
+  const c = { id: 'p' + nextId++, sid: crypto.randomBytes(12).toString('hex'), ws, name: "O'yinchi", room: null, dropTimer: null };
+  c.send = (o) => { if (c.ws && c.ws.open) c.ws.send(JSON.stringify(o)); };
+  clients.set(c.id, c);
+  sessions.set(c.sid, c);
+  return c;
+}
+
+function forget(c) {
+  clearTimeout(c.dropTimer);
+  clients.delete(c.id);
+  sessions.delete(c.sid);
+}
+
+// Aloqa uzildi: xonada bo'lsa 45 soniya kutamiz
+function dropped(c) {
+  c.ws = null;
+  if (!c.room) return forget(c);
+  c.room.setAway(c.id, true);
+  clearTimeout(c.dropTimer);
+  c.dropTimer = setTimeout(() => { leaveRoom(c); forget(c); }, GRACE_MS);
+}
+
+// Qayta ulandi: eski o'yinchiga yangi ulanishni beramiz
+function attach(c, ws) {
+  const prev = c.ws;
+  c.ws = ws;
+  if (prev && prev !== ws && prev.open) prev.close(1000);
+  clearTimeout(c.dropTimer);
+  c.dropTimer = null;
+  c.send({ t: 'welcome', id: c.id, sid: c.sid, resumed: true });
+  if (c.room) {
+    c.room.setAway(c.id, false);
+    c.room.sendRoom();
+    c.room.sendSync(c.id);
+  }
+}
+
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname !== '/ws') return socket.destroy();
   acceptUpgrade(req, socket, head, (ws) => {
-    const c = { id: 'p' + nextId++, ws, name: "O'yinchi", room: null, budget: 0, budgetAt: Date.now() };
-    c.send = (o) => { if (ws.open) ws.send(JSON.stringify(o)); };
-    clients.set(c.id, c);
-    c.send({ t: 'welcome', id: c.id });
+    let c = null;
+    let budget = 0, budgetAt = Date.now();
     ws.on('message', (txt) => {
       // oddiy spam himoyasi: soniyasiga 80 tadan ko'p xabar tashlanadi
       const now = Date.now();
-      if (now - c.budgetAt > 1000) { c.budgetAt = now; c.budget = 0; }
-      if (++c.budget > 80) return;
+      if (now - budgetAt > 1000) { budgetAt = now; budget = 0; }
+      if (++budget > 80) return;
       let m;
       try { m = JSON.parse(txt); } catch { return; }
       if (!m || typeof m.t !== 'string') return;
+      if (!c) {
+        // birinchi xabar: yangi o'yinchi yoki qayta ulanish
+        if (m.t === 'resume') {
+          const old = sessions.get(String(m.sid || ''));
+          if (old) { c = old; attach(old, ws); return; }
+        }
+        c = newClient(ws);
+        c.send({ t: 'welcome', id: c.id, sid: c.sid, resumed: m.t === 'resume' ? false : undefined });
+        if (m.t === 'resume') return;
+      }
+      if (c.ws !== ws) return;
       try { handle(c, m); } catch (e) { console.error('handle error', e); }
     });
     ws.on('close', () => {
-      leaveRoom(c);
-      clients.delete(c.id);
+      if (c && c.ws === ws) dropped(c);
     });
   });
 });
@@ -191,6 +240,7 @@ setInterval(() => {
 setInterval(() => {
   const now = Date.now();
   for (const c of clients.values()) {
+    if (!c.ws) continue;
     if (now - c.ws.lastSeen > 70000) c.ws.close(1001);
     else c.ws.ping();
   }

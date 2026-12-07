@@ -226,12 +226,71 @@ export class Room {
   sendRoom() {
     this.broadcast({
       t: 'room', code: this.code, host: this.hostId, state: this.state, pub: this.pub,
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, away: !!p.away })),
+      autoIn: this.autoAt ? Math.max(0, Math.ceil((this.autoAt - Date.now()) / 1000)) : null,
     });
+  }
+
+  // ----- Aloqa uzilib qolgan o'yinchi (server uni 45 soniya kutadi) -----
+  setAway(id, away) {
+    const p = this.players.get(id);
+    if (!p || !!p.away === away) return;
+    p.away = away;
+    if (this.state === 'play' || this.state === 'ending') this.broadcast({ t: 'ev', e: away ? 'away' : 'back', id, name: p.name });
+    if (away && this.state === 'lobby' && this.hostId === id) {
+      const other = [...this.players.values()].find((q) => !q.away);
+      if (other) this.hostId = other.id;
+    }
+    this.sendRoom();
+  }
+
+  // Qayta ulangan o'yinchiga o'yinning hozirgi holatini yuborish
+  sendSync(id) {
+    const p = this.players.get(id);
+    if (!p || !this.world || (this.state !== 'play' && this.state !== 'ending')) return;
+    p.send({
+      t: 'sync', seed: this.seed,
+      players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, x: r2(q.x), y: r2(q.y), z: r2(q.z), st: q.caught ? 1 : q.escaped ? 2 : 0 })),
+      keys: this.keyOwner.map(Boolean), n: this.keysTaken, door: this.doorOpen, piles: this.pileTaken,
+      collapsed: [...this.collapsed].map((v, i) => (v ? i : -1)).filter((i) => i >= 0),
+    });
+  }
+
+  // ----- Tezkor o'yin: 2+ kishi bo'lsa o'zi boshlanadi -----
+  tickLobby() {
+    if (this.state !== 'lobby' || !this.pub) {
+      this.autoAt = 0;
+      return;
+    }
+    const n = [...this.players.values()].filter((p) => !p.away).length;
+    const now = Date.now();
+    if (n < 2) {
+      if (this.autoAt) { this.autoAt = 0; this.sendRoom(); }
+      return;
+    }
+    if (!this.autoAt) {
+      this.autoAt = now + (this.justEnded ? 25000 : 15000);
+      this.justEnded = false;
+      this.sendRoom();
+    } else if (n >= C.MAX_PLAYERS && this.autoAt - now > 5000) {
+      this.autoAt = now + 5000;
+      this.sendRoom();
+    }
+    if (now >= this.autoAt) this.startGame();
+  }
+
+  signal(p, m) {
+    const k = num(m.k) | 0;
+    if (k < 0 || k > 3) return;
+    if (this.time - (p.sigAt ?? -9) < 0.8) return;
+    p.sigAt = this.time;
+    this.broadcast({ t: 'ev', e: 'sig', id: p.id, name: p.name, color: p.color, k, x: r2(num(m.x)), z: r2(num(m.z)) });
   }
 
   // ----- O'yinni boshlash -----
   startGame() {
+    this.autoAt = 0;
+    this.justEnded = false;
     const seed = (Math.random() * 1e9) | 0;
     this.seed = seed;
     this.world = generateWorld(seed);
@@ -269,6 +328,10 @@ export class Room {
     if (!p) return;
     if (m.t === 'start') {
       if (id === this.hostId && this.state === 'lobby') this.startGame();
+      return;
+    }
+    if (m.t === 'sig') {
+      if (this.state === 'play') this.signal(p, m);
       return;
     }
     if (this.state !== 'play' || !p.alive) return;
@@ -536,6 +599,7 @@ export class Room {
   }
 
   tick(dt) {
+    this.tickLobby();
     if (!this.world) return;
     this.time += dt;
     // kechiktirilgan shovqinlar / natija
@@ -543,7 +607,7 @@ export class Room {
       const due = this.pending.filter((e) => e.at <= this.time);
       this.pending = this.pending.filter((e) => e.at > this.time);
       for (const e of due) {
-        if (e.end) { this.state = 'lobby'; this.broadcast(e.end); this.sendRoom(); }
+        if (e.end) { this.state = 'lobby'; this.justEnded = true; this.autoAt = 0; this.broadcast(e.end); this.sendRoom(); }
         else if (this.state === 'play') this.noise(e.k, e.x, e.z, null);
       }
     }

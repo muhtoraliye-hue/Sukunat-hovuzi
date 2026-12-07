@@ -5,7 +5,42 @@ export class Sfx {
     this.muted = false;
   }
 
+  // iPhone: jim rejim (yon tugma) yoqilgan bo'lsa ham ovoz chiqsin
+  _iosAudio() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    if (!this.silentEl) {
+      // 0.5 s jimlik (WAV). HTML audio o'ynab turganda iOS WebAudio'ni ovozli rejimga o'tkazadi
+      const n = 4000, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+      const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+      w(36, 'data'); v.setUint32(40, n, true);
+      for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+      const el = document.createElement('audio');
+      el.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+      el.loop = true;
+      el.preload = 'auto';
+      el.setAttribute('playsinline', '');
+      el.setAttribute('x-webkit-airplay', 'deny');
+      this.silentEl = el;
+    }
+    if (this.silentEl.paused && !this.hidden) this.silentEl.play().catch(() => {});
+  }
+
+  pause() {
+    this.hidden = true;
+    try { this.silentEl?.pause(); } catch {}
+  }
+
+  resume() {
+    this.hidden = false;
+    if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+
   unlock() {
+    this.hidden = document.visibilityState === 'hidden';
+    this._iosAudio();
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -28,7 +63,24 @@ export class Sfx {
       this.distCurve = curve;
       this._ambient();
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+
+  // Jamoa signali: yumshoq "ding" (xavf bo'lsa pastroq)
+  ping(danger = false) {
+    if (!this.ok) return;
+    const ctx = this.ctx;
+    (danger ? [520, 390] : [880, 1320]).forEach((f, i) => {
+      const t = ctx.currentTime + i * 0.11;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      this._env(g, t, 0.008, 0.18, 0.35);
+      o.connect(g).connect(this.master);
+      o.start(t);
+      o.stop(t + 0.4);
+    });
   }
 
   get ok() {

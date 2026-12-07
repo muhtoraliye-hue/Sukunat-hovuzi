@@ -21,6 +21,9 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 🤫 Jim yurish | Joystikni oz sursang jim yurasan. Yugursang, yaqindagi monstr eshitadi |
 | 😈 Qiyinlashish | Har kalit topilgan sari monstrlar uyg'onib, hovuzni aylana boshlaydi |
 | ❤️ Yurak urishi | Monstr yaqinlashsa ekran qizaradi, yurak urishi eshitiladi, telefon titraydi |
+| 💬 Signallar | "Bu yoqqa!", "Monstr bor!", "Jim turing!", "Kalit shu yerda!" — ekranda nur bilan belgi. Ushlanganlar ham bera oladi (kompyuterda 1–4) |
+| 📡 Qayta ulanish | Aloqa uzilsa yoki Telegram yopilib qayta ochilsa, 45 soniya ichida o'yinga qaytasan |
+| ⏱ Avto-start | Tezkor o'yinda 2 kishi yig'ilsa 15 soniyada, 4 kishi bo'lsa 5 soniyada o'zi boshlanadi |
 | 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
 
 ## Fayllar

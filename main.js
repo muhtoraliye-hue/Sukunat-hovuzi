@@ -23,7 +23,10 @@ let room = null;
 let game = null;
 let screen = 'menu';
 let soloStart = false;
+let endPending = false;
+let autoDeadline = 0;
 let cfg = {};
+const SERVER_WS = SERVER_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 // ---------- Telegram ----------
 if (tg) {
@@ -190,7 +193,7 @@ function renderLobby() {
   for (let i = 0; i < 4; i++) {
     const p = room.players[i];
     if (p) {
-      const badge = [p.id === room.host ? '👑 host' : '', p.id === myId ? 'siz' : ''].filter(Boolean).join(' · ');
+      const badge = [p.away ? '📡 uzildi' : '', p.id === room.host ? '👑 host' : '', p.id === myId ? 'siz' : ''].filter(Boolean).join(' · ');
       slots.push(`<div class="slot" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}<span class="badge">${badge}</span></div>`);
     } else slots.push(`<div class="slot empty">bo'sh joy...</div>`);
   }
@@ -199,10 +202,31 @@ function renderLobby() {
   $('#b-start').disabled = !host || room.state !== 'lobby';
   $('#b-start').textContent = host ? `▶ BOSHLASH (${room.players.length}/4)` : 'Host boshlashini kuting...';
   $('#l-hint').textContent = room.pub ? "Tezkor o'yin: boshqa o'yinchilar ham qo'shilishi mumkin" : "Kodni do'stlaringizga yuboring · 1–4 kishi";
+  autoDeadline = room.autoIn != null && room.state === 'lobby' ? Date.now() + room.autoIn * 1000 : 0;
+  updateAuto();
 }
+
+function updateAuto() {
+  const el = $('#l-auto');
+  if (!autoDeadline) { el.textContent = ''; return; }
+  const s = Math.max(0, Math.ceil((autoDeadline - Date.now()) / 1000));
+  el.textContent = `⏱ O'yin ${s} soniyada o'zi boshlanadi`;
+}
+setInterval(updateAuto, 250);
+
+// ---------- Aloqa holati (yuqoridagi chiziq) ----------
+function netStatus(s) {
+  $('#netbar').classList.toggle('hidden', s !== 'reconnecting');
+}
+
+function saveSession() {
+  if (conn?.online && conn.sid && room) store.set('sk_sess', JSON.stringify({ sid: conn.sid, t: Date.now() }));
+}
+setInterval(saveSession, 5000);
 
 // ---------- Aloqa ----------
 function closeConn() {
+  store.set('sk_sess', '');
   if (conn) {
     const c = conn;
     conn = null;
@@ -214,9 +238,11 @@ function closeConn() {
 
 function wire(c) {
   c.onmsg = (m) => { if (c === conn) onMsg(m); };
-  c.onclose = () => {
+  c.onstatus = (st) => { if (c === conn) netStatus(st); };
+  c.onclose = (wasOpen) => {
     if (c !== conn) return;
-    const wasOpen = c.opened;
+    netStatus('online');
+    store.set('sk_sess', '');
     conn = null;
     room = null;
     stopGame();
@@ -228,9 +254,7 @@ function wire(c) {
 function online() {
   if (conn && conn.online) return conn;
   closeConn();
-  const url = SERVER_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-  const c = new OnlineConn(url);
-  c.opened = false;
+  const c = new OnlineConn(SERVER_WS);
   conn = c;
   wire(c);
   c.send({ t: 'hello', name: playerName() });
@@ -238,14 +262,48 @@ function online() {
   return c;
 }
 
+// Sahifa qayta ochilganda (Telegram yopilib-ochilsa) o'yinga qaytishga urinish
+function resumeOnline(sid) {
+  closeConn();
+  const c = new OnlineConn(SERVER_WS, sid);
+  conn = c;
+  wire(c);
+  loading(true, "O'yinga qaytilmoqda...");
+}
+
 function onMsg(m) {
   switch (m.t) {
     case 'welcome':
       myId = m.id;
-      if (conn) conn.opened = true;
+      if (m.resumed === true) {
+        netStatus('online');
+        if (game) hud.toast('✅ Qayta ulandingiz', 'good');
+        if (!game && !room) loading(false);
+      } else if (m.resumed === false) {
+        // server bizni unutib qo'ygan (45 soniyadan ko'p o'tdi yoki server qayta yongan)
+        netStatus('online');
+        loading(false);
+        conn?.send({ t: 'hello', name: playerName() });
+        if (game || room) {
+          stopGame();
+          room = null;
+          show('menu');
+          toast("O'yinga qaytib bo'lmadi — kutish vaqti tugagan");
+        }
+      }
+      saveSession();
       break;
     case 'room':
       room = m;
+      saveSession();
+      if (game && m.state === 'lobby' && !endPending) {
+        // o'yin biz yo'qligimizda tugagan
+        stopGame();
+        show('lobby');
+        renderLobby();
+        toast("Siz yo'qligingizda o'yin tugadi");
+        return;
+      }
       if (game || screen === 'end') return renderLobby();
       if (!conn?.online) {
         if (soloStart && m.state === 'lobby') { soloStart = false; conn.send({ t: 'start' }); }
@@ -255,6 +313,15 @@ function onMsg(m) {
       break;
     case 'start':
       beginGame(m);
+      break;
+    case 'sync':
+      // qayta ulangandan keyin o'yin holati
+      loading(false);
+      if (game && game.world.seed === m.seed) game.applySync(m, false);
+      else {
+        beginGame({ seed: m.seed, players: m.players }, true);
+        game.applySync(m, true);
+      }
       break;
     case 'end':
       onEnd(m);
@@ -280,7 +347,7 @@ function ensureRenderer() {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, input.touch ? 1.5 : 2));
 }
 
-function beginGame(m) {
+function beginGame(m, resumed = false) {
   stopGame();
   ensureRenderer();
   show('game');
@@ -290,8 +357,11 @@ function beginGame(m) {
   sfx.unlock();
   sfx.ambience(true);
   game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic });
-  hud.banner('SUKUNAT', 'Kalitlarni toping. Suvga tegmang.', 'intro');
-  setTimeout(() => game && hud.banner(null), 2600);
+  if (!resumed) {
+    hud.banner('SUKUNAT', 'Kalitlarni toping. Suvga tegmang.', 'intro');
+    setTimeout(() => game && hud.banner(null), 2600);
+  }
+  endPending = false;
   if (inTelegram && input.touch && tg.isVersionAtLeast?.('8.0')) {
     try { tg.requestFullscreen(); } catch {}
   }
@@ -312,7 +382,9 @@ function stopGame() {
 }
 
 function onEnd(m) {
+  endPending = true;
   setTimeout(() => {
+    endPending = false;
     stopGame();
     const mine = m.res.find((r) => r.id === myId);
     $('#end').className = 'screen ' + (m.win ? 'win' : 'lose');
@@ -345,6 +417,7 @@ function confirmLeave() {
 }
 
 function leave() {
+  store.set('sk_sess', '');
   stopGame();
   if (conn?.online) conn.send({ t: 'leave' });
   else closeConn();
@@ -399,12 +472,21 @@ $('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#b-joi
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && screen === 'game' && !document.pointerLockElement) confirmLeave(); });
 
 // Har qanday birinchi teginish — ovozni yoqadi (brauzer talabi)
-addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+addEventListener('pointerdown', () => sfx.unlock());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    conn?.kick?.();
+    sfx.resume();
+  } else sfx.pause();
+});
 
 // ---------- Ishga tushirish ----------
 show('menu');
 $('#net-state').textContent = inTelegram ? `Salom, ${tgUser?.first_name || "o'yinchi"}!` : '';
+const lastSess = (() => { try { return JSON.parse(store.get('sk_sess') || 'null'); } catch { return null; } })();
 if (/^[A-Z]{4}$/.test(startRoom)) {
   online().send({ t: 'join', code: startRoom });
+} else if (lastSess?.sid && Date.now() - lastSess.t < 60000) {
+  resumeOnline(lastSess.sid);
 }
-window.__sukunat = { get game() { return game; }, get room() { return room; }, sfx, input };
+window.__sukunat = { get game() { return game; }, get room() { return room; }, get conn() { return conn; }, sfx, input };
