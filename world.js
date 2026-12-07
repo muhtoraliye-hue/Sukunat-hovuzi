@@ -2,11 +2,11 @@
 // Koordinatalar metrda. Platforma usti y=0, hovuz tubi y=POOL_Y, suv yuzasi y=WATER_Y.
 
 export const C = {
-  HALL_X: 22,          // zalning yarim kengligi
+  HALL_X: 27,          // zalning yarim kengligi
   Z_START: 58,         // boshlanish devori
   START_EDGE: 45,      // boshlanish quruq poli shu yerdan boshlanadi
-  COLS: 7,
-  ROWS: 16,
+  COLS: 9,
+  ROWS: 22,
   SPACING: 5.2,        // platformalar orasidagi markaz masofa
   FIRST_ROW_Z: 41,
   WATER_Y: -0.38,
@@ -24,34 +24,34 @@ export const C = {
   MON_WALK: 2.3,
   MON_PATROL: 2.8,
   CATCH_R: 1.45,
-  KEYS: 3,
   STONES: 3,
+  LEVELS: 10,
   MAX_PLAYERS: 4,
-  LAIR_X: 28,
-  TUNNEL_END: 34,
+  LAIR_X: 33,
+  TUNNEL_END: 39,
   TUNNEL_HALF: 3.6,
   DOOR_HALF: 2.2,
   STONE_G: 18,
   CRACK_TIME: 1.5,     // yoriq platforma necha soniyada cho'kadi
   RESTORE_TIME: 9,
 };
-C.LAST_ROW_Z = C.FIRST_ROW_Z - (C.ROWS - 1) * C.SPACING; // -37
-C.EXIT_EDGE = C.LAST_ROW_Z - 1.6 - 2.4;                   // -41
-C.Z_END = C.EXIT_EDGE - 12;                               // -53
-C.LAIR_Z = (C.FIRST_ROW_Z + C.LAST_ROW_Z) / 2;            // 2
+C.LAST_ROW_Z = C.FIRST_ROW_Z - (C.ROWS - 1) * C.SPACING;
+C.EXIT_EDGE = C.LAST_ROW_Z - 1.6 - 2.4;
+C.Z_END = C.EXIT_EDGE - 12;
+C.LAIR_Z = (C.FIRST_ROW_Z + C.LAST_ROW_Z) / 2;
 
 // Shovqin radiuslari (monstr shu masofadan eshitadi)
 export const NOISE = {
-  splash: 60,   // suvga tushish
-  hop: 22,      // suvda sakrash
-  wade: 20,     // suvda yurish
-  climb: 18,    // suvdan chiqish
+  splash: 90,   // suvga tushish (katta zalning deyarli hamma joyidan eshitiladi)
+  hop: 28,      // suvda sakrash
+  wade: 24,     // suvda yurish
+  climb: 22,    // suvdan chiqish
   land: 7,      // platformaga qattiq tushish
   run: 4.5,     // platformada yugurish
-  stone: 34,    // tosh suvga tushdi
-  stoneDry: 12, // tosh platformaga tushdi
-  collapse: 45, // platforma cho'kdi
-  door: 80,     // eshik ochildi
+  stone: 45,    // tosh suvga tushdi
+  stoneDry: 14, // tosh platformaga tushdi
+  collapse: 60, // platforma cho'kdi
+  door: 120,    // eshik ochildi
 };
 export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run'];
 export const WATER_NOISES = ['splash', 'hop', 'wade', 'climb', 'stone', 'collapse'];
@@ -70,8 +70,23 @@ export function rng(seed) {
 export const colX = (c) => (c - (C.COLS - 1) / 2) * C.SPACING;
 export const rowZ = (r) => C.FIRST_ROW_Z - r * C.SPACING;
 
-export function generateWorld(seed) {
+// Bosqichga qarab xarita qiyinlashadi
+export function levelInfo(level) {
+  const L = Math.max(1, Math.min(C.LEVELS, level | 0 || 1));
+  return {
+    L,
+    fill: 0.42 - (L - 1) * 0.015,           // bo'sh joylar ko'payadi
+    crack: 0.22 + (L - 1) * 0.025,          // yoriq platformalar ko'payadi
+    shrink: (L - 1) * 0.04,                 // platformalar kichrayadi
+    keys: L <= 3 ? 3 : L <= 7 ? 4 : 5,
+    monsters: L <= 3 ? 2 : L <= 7 ? 3 : 4,
+    piles: 3 + (L >= 5 ? 1 : 0) + (L >= 8 ? 1 : 0),
+  };
+}
+
+export function generateWorld(seed, level = 1) {
   const R = rng(seed);
+  const LV = levelInfo(level);
   // 1) Kafolatlangan yo'l: boshlanishdan chiqishgacha (faqat oldinga yoki yonga)
   const onPath = new Set();
   let c = Math.floor(R() * C.COLS);
@@ -92,21 +107,23 @@ export function generateWorld(seed) {
     for (let cc = 0; cc < C.COLS; cc++) {
       const path = onPath.has(r * C.COLS + cc);
       const roll = R();
-      if (!path && roll > 0.42) continue;
-      const size = path ? 3.0 + R() * 0.4 : 2.5 + R() * 0.9;
+      if (!path && roll > LV.fill) continue;
+      const size = path ? 3.0 - LV.shrink + R() * 0.4 : 2.5 - LV.shrink * 0.7 + R() * 0.9;
       const w = size + (R() - 0.5) * 0.3;
       const d = size + (R() - 0.5) * 0.3;
       const jit = path ? 0.5 : 0.7;
       const x = colX(cc) + (R() - 0.5) * jit;
       const z = rowZ(r) + (R() - 0.5) * jit;
-      const cracked = !path && r >= 1 && R() < 0.24;
+      const cracked = !path && r >= 1 && R() < LV.crack;
       platforms.push({ i: platforms.length, r, c: cc, x, z, w, d, path, cracked });
     }
   }
   // 3) Kalitlar — har biri xaritaning turli qismida
   const used = new Set();
   const keys = [];
-  const bands = [[2, 6], [6, 10], [10, 14]];
+  const bands = [];
+  const b0 = 2, b1 = C.ROWS - 2, bw = (b1 - b0) / LV.keys;
+  for (let k = 0; k < LV.keys; k++) bands.push([Math.round(b0 + k * bw), Math.round(b0 + (k + 1) * bw)]);
   for (const [a, b] of bands) {
     const inBand = (p) => p.r >= a && p.r < b && !used.has(p.i);
     let cand = platforms.filter((p) => inBand(p) && !p.path && !p.cracked);
@@ -118,8 +135,8 @@ export function generateWorld(seed) {
   }
   // 4) Tosh uyumlari (+2 tosh)
   const piles = [];
-  for (let k = 0; k < 3; k++) {
-    const cand = platforms.filter((p) => !used.has(p.i) && !p.cracked && p.r >= 1 && p.r <= 14);
+  for (let k = 0; k < LV.piles; k++) {
+    const cand = platforms.filter((p) => !used.has(p.i) && !p.cracked && p.r >= 1 && p.r <= C.ROWS - 2);
     if (!cand.length) break;
     const p = cand[Math.floor(R() * cand.length)];
     used.add(p.i);
@@ -127,9 +144,10 @@ export function generateWorld(seed) {
   }
   // 5) Ustunlar (suvda devor yonida + quruq pollarda)
   const pillars = [];
+  const px = C.HALL_X - 2;
   for (let z = rowZ(0) - C.SPACING / 2; z > C.LAST_ROW_Z; z -= C.SPACING * 2) {
-    pillars.push({ x: -19.4, z, r: 0.85 });
-    if (Math.abs(z - C.LAIR_Z) > 6) pillars.push({ x: 19.4, z, r: 0.85 });
+    pillars.push({ x: -px, z, r: 0.85 });
+    if (Math.abs(z - C.LAIR_Z) > 6) pillars.push({ x: px, z, r: 0.85 });
   }
   for (const x of [-12, 12]) {
     pillars.push({ x, z: 51.5, r: 0.85 });
@@ -138,9 +156,11 @@ export function generateWorld(seed) {
   const monsters = [
     { x: C.LAIR_X, z: C.LAIR_Z - 1.5 },
     { x: C.LAIR_X + 2.6, z: C.LAIR_Z + 1.5 },
-  ];
+    { x: C.LAIR_X + 4.6, z: C.LAIR_Z - 1.4 },
+    { x: C.LAIR_X + 1.4, z: C.LAIR_Z + 2.3 },
+  ].slice(0, LV.monsters);
   const spawns = [-3, -1, 1, 3].map((x) => ({ x, z: 52 }));
-  return { seed, platforms, keys, piles, pillars, monsters, spawns, lair: { x: C.LAIR_X, z: C.LAIR_Z } };
+  return { seed, level: LV.L, platforms, keys, piles, pillars, monsters, spawns, lair: { x: C.LAIR_X, z: C.LAIR_Z } };
 }
 
 export function isDryFloor(x, z) {

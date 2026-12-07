@@ -2,6 +2,13 @@
 // Node serverda ham, brauzerda (yolg'iz rejim) ham bir xil ishlaydi.
 import { C, NOISE, CLIENT_NOISES, WATER_NOISES, generateWorld, collideXZ, staticBlocked, groundAt, rng } from './world.js';
 
+// Qiyinlik: 0 Oson, 1 Odatiy, 2 Dahshat (monstr tezligi va eshitishi)
+export const DIFFS = [
+  { name: 'Oson', speed: 0.8, hear: 0.85, catch: 0 },
+  { name: 'Odatiy', speed: 1, hear: 1, catch: 0 },
+  { name: 'Dahshat', speed: 1.3, hear: 1.25, catch: 0.15 },
+];
+
 export const COLORS = ['#e04848', '#3d8bff', '#3fcf6a', '#f2c230'];
 export const MS = { sleep: 0, alert: 1, hunt: 2, search: 3, ret: 4, patrol: 5, eat: 6 };
 const num = (v) => (Number.isFinite(+v) ? +v : 0);
@@ -144,7 +151,7 @@ class Nav {
       if (this.done[cur] === gen) continue;
       this.done[cur] = gen;
       if (cur === t) { found = true; break; }
-      if (++expanded > 9000) break;
+      if (++expanded > 20000) break;
       const ci = cur % nx, cj = Math.floor(cur / nx);
       for (let dj = -1; dj <= 1; dj++) {
         for (let di = -1; di <= 1; di++) {
@@ -192,6 +199,8 @@ export class Room {
     this.state = 'lobby';
     this.time = 0;
     this.R = rng((Math.random() * 1e9) | 0);
+    this.diff = 1;
+    this.level = 1;
   }
   get size() { return this.players.size; }
   joinError() {
@@ -225,7 +234,7 @@ export class Room {
   }
   sendRoom() {
     this.broadcast({
-      t: 'room', code: this.code, host: this.hostId, state: this.state, pub: this.pub,
+      t: 'room', code: this.code, host: this.hostId, state: this.state, pub: this.pub, diff: this.diff, level: this.level,
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, away: !!p.away })),
       autoIn: this.autoAt ? Math.max(0, Math.ceil((this.autoAt - Date.now()) / 1000)) : null,
     });
@@ -236,7 +245,7 @@ export class Room {
     const p = this.players.get(id);
     if (!p || !!p.away === away) return;
     p.away = away;
-    if (this.state === 'play' || this.state === 'ending') this.broadcast({ t: 'ev', e: away ? 'away' : 'back', id, name: p.name });
+    if (this.state !== 'lobby') this.broadcast({ t: 'ev', e: away ? 'away' : 'back', id, name: p.name });
     if (away && this.state === 'lobby' && this.hostId === id) {
       const other = [...this.players.values()].find((q) => !q.away);
       if (other) this.hostId = other.id;
@@ -247,9 +256,9 @@ export class Room {
   // Qayta ulangan o'yinchiga o'yinning hozirgi holatini yuborish
   sendSync(id) {
     const p = this.players.get(id);
-    if (!p || !this.world || (this.state !== 'play' && this.state !== 'ending')) return;
+    if (!p || !this.world || (this.state !== 'play' && this.state !== 'ending' && this.state !== 'between')) return;
     p.send({
-      t: 'sync', seed: this.seed,
+      t: 'sync', seed: this.seed, level: this.level, diff: this.diff,
       players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, x: r2(q.x), y: r2(q.y), z: r2(q.z), st: q.caught ? 1 : q.escaped ? 2 : 0 })),
       keys: this.keyOwner.map(Boolean), n: this.keysTaken, door: this.doorOpen, piles: this.pileTaken,
       collapsed: [...this.collapsed].map((v, i) => (v ? i : -1)).filter((i) => i >= 0),
@@ -276,7 +285,7 @@ export class Room {
       this.autoAt = now + 5000;
       this.sendRoom();
     }
-    if (now >= this.autoAt) this.startGame();
+    if (now >= this.autoAt) this.startGame(1);
   }
 
   signal(p, m) {
@@ -288,12 +297,24 @@ export class Room {
   }
 
   // ----- O'yinni boshlash -----
-  startGame() {
+  startGame(level = 1) {
     this.autoAt = 0;
     this.justEnded = false;
     const seed = (Math.random() * 1e9) | 0;
     this.seed = seed;
-    this.world = generateWorld(seed);
+    this.level = level;
+    if (level === 1) this.runStart = Date.now();
+    // bosqich + qiyinlik -> monstrlar tezligi va eshitishi
+    const D = DIFFS[this.diff] || DIFFS[1];
+    const L = level;
+    this.monRun = C.MON_RUN * (0.85 + 0.035 * (L - 1)) * D.speed;
+    this.monSearch = C.MON_SEARCH * (1 + 0.03 * (L - 1)) * Math.min(D.speed, 1.15);
+    this.monPatrol = C.MON_PATROL * (1 + 0.05 * (L - 1)) * Math.min(D.speed, 1.2);
+    this.monWalk = C.MON_WALK * Math.min(D.speed, 1.15);
+    this.hearMul = D.hear * (1 + 0.04 * (L - 1));
+    this.catchR = C.CATCH_R + D.catch;
+    this.patrolAll = L >= 6;
+    this.world = generateWorld(seed, level);
     this.nav = new Nav(this.world);
     const n = this.world.platforms.length;
     this.collapsed = new Uint8Array(n);
@@ -317,7 +338,7 @@ export class Room {
     }
     this.state = 'play';
     this.broadcast({
-      t: 'start', seed,
+      t: 'start', seed, level, diff: this.diff,
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z })),
     });
     this.sendRoom();
@@ -327,7 +348,15 @@ export class Room {
     const p = this.players.get(id);
     if (!p) return;
     if (m.t === 'start') {
-      if (id === this.hostId && this.state === 'lobby') this.startGame();
+      if (id === this.hostId && this.state === 'lobby') this.startGame(1);
+      return;
+    }
+    if (m.t === 'diff') {
+      const d = num(m.d) | 0;
+      if (id === this.hostId && this.state === 'lobby' && d >= 0 && d < DIFFS.length && d !== this.diff) {
+        this.diff = d;
+        this.sendRoom();
+      }
       return;
     }
     if (m.t === 'sig') {
@@ -350,7 +379,7 @@ export class Room {
         this.keyOwner[k] = id;
         this.keysTaken++;
         this.broadcast({ t: 'ev', e: 'key', k, id, n: this.keysTaken });
-        if (this.keysTaken >= C.KEYS && !this.doorOpen) {
+        if (this.keysTaken >= this.world.keys.length && !this.doorOpen) {
           this.doorOpen = true;
           this.broadcast({ t: 'ev', e: 'door' });
           this.noise('door', 0, C.EXIT_EDGE + 1.5, null);
@@ -405,8 +434,8 @@ export class Room {
   }
 
   noise(k, x, z, by) {
-    const r = NOISE[k];
-    if (!r) return;
+    if (!NOISE[k]) return;
+    const r = NOISE[k] * (this.hearMul || 1);
     if (WATER_NOISES.includes(k) || k === 'stoneDry' || k === 'door') {
       this.broadcast({ t: 'ev', e: 'noise', k, x: r2(x), z: r2(z), id: by });
     }
@@ -461,7 +490,9 @@ export class Room {
       // tirik o'yinchilar atrofida aylanadi (ko'r, lekin his qiladi)
       const alive = [...this.players.values()].filter((p) => p.alive);
       const p = alive.length && R() < 0.55 ? alive[Math.floor(R() * alive.length)] : null;
-      pt = p ? this.nav.randomFree(R, p.x, p.z, 10) : this.nav.randomFree(R, (R() - 0.5) * 36, (R() - 0.5) * 80, 4);
+      pt = p
+        ? this.nav.randomFree(R, p.x, p.z, 10)
+        : this.nav.randomFree(R, (R() - 0.5) * 2 * (C.HALL_X - 3), C.EXIT_EDGE + R() * (C.START_EDGE - C.EXIT_EDGE), 4);
     }
     if (pt) this.repath(m, pt[0], pt[1]);
   }
@@ -469,7 +500,7 @@ export class Room {
   tickMonster(m, dt) {
     const R = this.R;
     const aggr = this.keysTaken + (this.doorOpen ? 1 : 0);
-    const canPatrol = aggr > m.i;
+    const canPatrol = this.patrolAll || aggr > m.i;
     let target = 0;
     switch (m.state) {
       case 'sleep':
@@ -487,7 +518,7 @@ export class Room {
         if (m.t <= 0 && m.target) { m.state = 'hunt'; this.repath(m, m.target.x, m.target.z); }
         break;
       case 'hunt':
-        target = C.MON_RUN;
+        target = this.monRun;
         if (this.follow(m, dt)) {
           m.state = 'search'; m.t = 4.5; m.searchC = { ...m.target };
           const pt = this.nav.randomFree(R, m.searchC.x, m.searchC.z, 3);
@@ -495,7 +526,7 @@ export class Room {
         }
         break;
       case 'search':
-        target = C.MON_SEARCH;
+        target = this.monSearch;
         if (this.follow(m, dt)) {
           const pt = this.nav.randomFree(R, m.searchC.x, m.searchC.z, 3.5);
           if (pt) this.repath(m, pt[0], pt[1]);
@@ -507,12 +538,12 @@ export class Room {
         }
         break;
       case 'ret':
-        target = C.MON_WALK;
+        target = this.monWalk;
         if (this.follow(m, dt)) { m.state = 'sleep'; m.ry = -Math.PI / 2; }
         if (canPatrol) { m.state = 'patrol'; this.pickPatrol(m); }
         break;
       case 'patrol':
-        target = C.MON_PATROL + aggr * 0.35;
+        target = this.monPatrol + aggr * 0.3;
         if (this.follow(m, dt)) this.pickPatrol(m);
         break;
       case 'eat':
@@ -543,7 +574,7 @@ export class Room {
     if (m.state !== 'eat') {
       for (const p of this.players.values()) {
         if (!p.alive || p.y > C.WATER_Y + 0.12) continue;
-        if (Math.hypot(p.x - m.x, p.z - m.z) < C.CATCH_R) {
+        if (Math.hypot(p.x - m.x, p.z - m.z) < this.catchR) {
           p.alive = false;
           p.caught = true;
           m.state = 'eat';
@@ -591,11 +622,22 @@ export class Room {
     if (this.state !== 'play') return;
     const ps = [...this.players.values()];
     if (ps.some((p) => p.alive)) return;
-    this.state = 'ending';
-    const secs = Math.round((Date.now() - this.startedAt) / 1000);
+    const secs = Math.round((Date.now() - (this.runStart || this.startedAt)) / 1000);
     const res = ps.map((p) => ({ id: p.id, name: p.name, color: p.color, escaped: p.escaped }));
+    const anyEscaped = res.some((r) => r.escaped);
+    if (anyEscaped && this.level < C.LEVELS) {
+      // kimdir eshikdan chiqdi -> keyingi bosqich (ushlanganlar ham qaytadi)
+      this.state = 'between';
+      this.broadcast({ t: 'stage', done: this.level, next: this.level + 1, res });
+      this.pending.push({ at: this.time + 4, next: this.level + 1 });
+      return;
+    }
+    this.state = 'ending';
     // natijani biroz kechiktirib yuboramiz (ushlanish animatsiyasi ko'rinsin)
-    this.pending.push({ at: this.time + 2.6, end: { t: 'end', res, secs, win: res.some((r) => r.escaped) } });
+    this.pending.push({
+      at: this.time + (anyEscaped ? 3.2 : 2.6),
+      end: { t: 'end', res, secs, level: this.level, diff: this.diff, win: anyEscaped, final: anyEscaped && this.level >= C.LEVELS },
+    });
   }
 
   tick(dt) {
@@ -607,11 +649,12 @@ export class Room {
       const due = this.pending.filter((e) => e.at <= this.time);
       this.pending = this.pending.filter((e) => e.at > this.time);
       for (const e of due) {
-        if (e.end) { this.state = 'lobby'; this.justEnded = true; this.autoAt = 0; this.broadcast(e.end); this.sendRoom(); }
+        if (e.next) { this.startGame(e.next); return; }
+        if (e.end) { this.state = 'lobby'; this.level = 1; this.justEnded = true; this.autoAt = 0; this.broadcast(e.end); this.sendRoom(); }
         else if (this.state === 'play') this.noise(e.k, e.x, e.z, null);
       }
     }
-    if (this.state !== 'play' && this.state !== 'ending') return;
+    if (this.state !== 'play' && this.state !== 'ending' && this.state !== 'between') return;
     this.tickCracks(dt);
     for (const m of this.monsters) this.tickMonster(m, dt);
     const cr = [];

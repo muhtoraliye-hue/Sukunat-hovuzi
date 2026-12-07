@@ -24,6 +24,9 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 💬 Signallar | "Bu yoqqa!", "Monstr bor!", "Jim turing!", "Kalit shu yerda!" — ekranda nur bilan belgi. Ushlanganlar ham bera oladi (kompyuterda 1–4) |
 | 📡 Qayta ulanish | Aloqa uzilsa yoki Telegram yopilib qayta ochilsa, 45 soniya ichida o'yinga qaytasan |
 | ⏱ Avto-start | Tezkor o'yinda 2 kishi yig'ilsa 15 soniyada, 4 kishi bo'lsa 5 soniyada o'zi boshlanadi |
+| 🏁 10 bosqich | Kimdir eshikdan chiqsa — keyingi bosqich (ushlanganlar ham qaytadi). Har bosqichda monstrlar tezroq va ko'proq (2→4), kalitlar ko'proq (3→5), platformalar kamroq, tuman quyuqroq. 10-bosqichdan o'tsangiz — "Nurli yo'l" finali |
+| 😈 Qiyinlik | Oson / Odatiy / Dahshat — monstr tezligi (×0.8 / ×1 / ×1.3) va eshitishi. Host lobbida tanlaydi |
+| 🔊 Ovozlar | Aks-sadoli tomchilar, monstrlarning nafasi (uyquda xurrak), `monster.mp3` — qichqiriq (o'z ovozingizni shu nom bilan almashtiring) |
 | 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
 
 ## Fayllar
@@ -98,8 +101,8 @@ E = tosh, C = kamera (1-shaxs / 3-shaxs).
 |---|---|---|
 | `MON_RUN` | 13 | Monstr yugurish tezligi (m/s) |
 | `CATCH_R` | 1.45 | Ushlash masofasi |
-| `KEYS` | 3 | Nechta kalit kerak |
-| `ROWS` / `COLS` | 16 / 7 | Hovuz o'lchami |
+| `ROWS` / `COLS` | 22 / 9 | Hovuz o'lchami |
+| `LEVELS` | 10 | Bosqichlar soni (`levelInfo` — har bosqich sozlamalari) |
 | `SPACING` | 5.2 | Platformalar orasi (katta = qiyinroq sakrash) |
 | `CRACK_TIME` | 1.5 | Yoriq platforma necha soniyada cho'kadi |
 | `JUMP_V`, `RUN` | 7.6, 5.6 | Sakrash kuchi va yugurish tezligi |

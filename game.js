@@ -35,7 +35,9 @@ function sample(buf, t) {
 export class Game {
   constructor({ renderer, conn, myId, start, input, sfx, hud, haptic }) {
     Object.assign(this, { renderer, conn, myId, input, sfx, hud, haptic });
-    this.world = generateWorld(start.seed);
+    this.level = start.level || 1;
+    this.diff = start.diff ?? 1;
+    this.world = generateWorld(start.seed, this.level);
     const n = this.world.platforms.length;
     this.collapsed = new Uint8Array(n);
     this.crack = new Float32Array(n);
@@ -71,9 +73,9 @@ export class Game {
       model.position.set(m.x, C.POOL_Y, m.z);
       model.rotation.y = -Math.PI / 2;
       this.scene.add(model);
-      return { model, buf: [], x: m.x, z: m.z, ry: -Math.PI / 2, s: 0, spd: 0, phase: Math.random() * 6, rippleT: 0 };
+      return { model, buf: [], x: m.x, z: m.z, ry: -Math.PI / 2, s: 0, spd: 0, phase: Math.random() * 6, rippleT: 0, breathT: Math.random() * 3 };
     });
-    hud.setKeys(0, C.KEYS);
+    hud.setKeys(0, this.world.keys.length);
     hud.setStones(this.me.stones);
     this.refreshPlayers();
     this.onResize = () => this.resize();
@@ -90,10 +92,11 @@ export class Game {
     const W = this.world;
     const s = (this.scene = new THREE.Scene());
     s.background = new THREE.Color(FOG);
-    s.fog = new THREE.Fog(FOG, 3.5, 50);
+    const L = this.level;
+    s.fog = new THREE.Fog(FOG, 3.5, 50 - (L - 1) * 2);
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 95);
-    s.add(new THREE.HemisphereLight(0xfff3d6, 0x5b7656, 2.3));
-    const dl = new THREE.DirectionalLight(0xfff1d6, 1.1);
+    s.add(new THREE.HemisphereLight(0xfff3d6, 0x5b7656, 2.3 - (L - 1) * 0.09));
+    const dl = new THREE.DirectionalLight(0xfff1d6, 1.1 - (L - 1) * 0.05);
     dl.position.set(8, 20, 6);
     s.add(dl);
 
@@ -149,7 +152,7 @@ export class Game {
       return scaleUV(new THREE.ShapeGeometry(sh, 20), 1 / T, 1 / T);
     };
     // chap devor: dekorativ arkalar
-    const alcoves = [rowZ(3), rowZ(8), rowZ(13)];
+    const alcoves = [rowZ(3), rowZ(8), rowZ(13), rowZ(18)];
     const lw = add(wallGeo(-C.Z_START, -C.Z_END, C.POOL_Y, alcoves.map((z) => arch(-z, 2.4, 2.2))), M.wall, -HX, 0, 0);
     lw.rotation.y = Math.PI / 2;
     for (const z of alcoves) {
@@ -180,7 +183,7 @@ export class Game {
     add(cg, M.wall, 0, C.CEIL_Y, (C.Z_START + C.Z_END) / 2);
     // chiroq panellari
     const lamps = [];
-    for (let z = C.Z_START - 6; z > C.Z_END + 2; z -= 9) for (const x of [-13, -4.3, 4.3, 13]) lamps.push([x, z]);
+    for (let z = C.Z_START - 6; z > C.Z_END + 2; z -= 9) for (const x of [-18, -6, 6, 18]) lamps.push([x, z]);
     const lampMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 0.06, 0.7), new THREE.MeshBasicMaterial({ color: 0xfffbea }), lamps.length);
     const mtx = new THREE.Matrix4();
     lamps.forEach(([x, z], i) => lampMesh.setMatrixAt(i, mtx.makeTranslation(x, C.CEIL_Y - 0.04, z)));
@@ -291,6 +294,14 @@ export class Game {
     hear.rotation.y = -Math.PI / 2;
     hear.position.set(HX - 0.03, 7.0, W.lair.z);
     s.add(hear);
+    const words = ['QAYTIB KETING', 'U SIZNI ESHITYAPTI', 'YUGURMANG', 'SUV ULARNIKI', 'HECH KIM CHIQMAGAN', 'NAFAS OLMANG', 'ORQANGGA QARAMA', 'BU YERDAN YO\'L YO\'Q'];
+    for (let i = 0; i < Math.min(words.length, Math.max(0, L - 2)); i++) {
+      const d = decal(words[i], 6, 1.5, { font: 'bold 88px Impact, Haettenschweiler, system-ui', color: 'rgba(105,8,6,0.88)', stroke: null, drip: true });
+      const left = i % 2 === 0;
+      d.rotation.y = left ? Math.PI / 2 : -Math.PI / 2;
+      d.position.set(left ? -HX + 0.03 : HX - 0.03, 7.0, 30 - i * 13);
+      s.add(d);
+    }
 
     // Effektlar: to'lqin halqalari va suv tomchilari
     this.ripples = [];
@@ -460,9 +471,10 @@ export class Game {
         }
         this.sfx.chime();
         this.haptic('success');
-        this.hud.setKeys(e.n, C.KEYS);
+        this.hud.setKeys(e.n, this.world.keys.length);
         const who = this.players.get(e.id)?.name || '?';
-        this.hud.toast(e.id === this.myId ? `🔑 Kalit topdingiz (${e.n}/${C.KEYS})` : `🔑 ${who} kalit topdi (${e.n}/${C.KEYS})`, 'good');
+        const nk = this.world.keys.length;
+        this.hud.toast(e.id === this.myId ? `🔑 Kalit topdingiz (${e.n}/${nk})` : `🔑 ${who} kalit topdi (${e.n}/${nk})`, 'good');
         break;
       }
       case 'door':
@@ -471,7 +483,10 @@ export class Game {
         this.sfx.door();
         this.shake = Math.max(this.shake, 0.6);
         this.haptic('heavy');
-        this.hud.banner('ESHIK OCHILDI', "Chiqishga yuguring! Ular ham eshitdi...", 'win');
+        if (this.level >= C.LEVELS) {
+          this.lightPath();
+          this.hud.banner('NUR OCHILDI', "Yo'l yorishdi... Oxirgi marta yuguring!", 'win');
+        } else this.hud.banner('ESHIK OCHILDI', "Chiqishga yuguring! Ular ham eshitdi...", 'win');
         setTimeout(() => this.hud.banner(null), 2800);
         break;
       case 'pile': {
@@ -534,7 +549,7 @@ export class Game {
       }
     });
     this.keysTaken = m.n;
-    this.hud.setKeys(m.n, C.KEYS);
+    this.hud.setKeys(m.n, this.world.keys.length);
     if (m.door && !this.doorOpen) {
       this.doorOpen = true;
       this.doorLamp.material.color.set(0x2aff6a);
@@ -619,6 +634,38 @@ export class Game {
   removeMarker(mk) {
     this.scene.remove(mk.g);
     for (const o of [mk.beam, mk.ring, mk.sp]) o.material.dispose();
+  }
+
+  // 10-bosqich: eshik ochilganda yo'l nurga to'ladi
+  lightPath() {
+    if (this.lightG) return;
+    const g = (this.lightG = new THREE.Group());
+    const glow = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.55, fog: false, depthWrite: false, blending: THREE.AdditiveBlending });
+    // kafolatlangan yo'l platformalari oltin nur bilan yonadi
+    for (const p of this.world.platforms) {
+      if (!p.path) continue;
+      const gg = new THREE.PlaneGeometry(p.w * 0.86, p.d * 0.86);
+      gg.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(gg, glow);
+      m.position.set(p.x, 0.02, p.z);
+      g.add(m);
+    }
+    // chiqish polida eshikkacha nurli iz
+    const tile = new THREE.PlaneGeometry(0.9, 0.7);
+    tile.rotateX(-Math.PI / 2);
+    for (let z = C.EXIT_EDGE - 0.8; z > C.Z_END + 0.6; z -= 1.1) {
+      const m = new THREE.Mesh(tile, glow);
+      m.position.set(0, 0.015, z);
+      g.add(m);
+    }
+    // eshikdan chiqayotgan nur
+    const rays = new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.14, fog: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(4.5, 16, 24, 1, true), rays);
+    cone.rotation.x = -Math.PI / 2;
+    cone.position.set(0, 1.8, C.Z_END + 8);
+    g.add(cone);
+    this.scene.add(g);
+    this.lightMats = [glow, rays];
   }
 
   // ================= O'YINCHI =================
@@ -956,6 +1003,15 @@ export class Game {
       mo.model.position.set(mo.x, C.POOL_Y, mo.z);
       mo.model.rotation.y = mo.ry;
       poseMonster(mo.model, this.time, mo.phase, mo.spd, mo.s);
+      // nafas olishi: yaqinlashgan sari baland eshitiladi
+      mo.breathT -= dt;
+      if (mo.breathT <= 0) {
+        const fast = mo.s === 1 || mo.s === 2;
+        const sleep = mo.s === 0;
+        mo.breathT = (fast ? 1.15 : sleep ? 3.4 : 2.4) * (0.85 + Math.random() * 0.3);
+        const d = this.dist(mo.x, mo.z);
+        if (d < 26 && mo.s !== 6) this.sfx.breath(Math.pow(1 - d / 26, 1.6), this.pan(mo.x, mo.z), fast ? 2 : sleep ? 0 : 1);
+      }
       if (mo.spd > 0.6) {
         mo.rippleT -= dt * mo.spd;
         if (mo.rippleT <= 0) {
@@ -987,8 +1043,12 @@ export class Game {
       this.doorT = Math.min(1, this.doorT + dt * 0.45);
       for (const p of this.doorPanels) p.position.x = p.userData.sx * (C.DOOR_HALF / 2 + C.DOOR_HALF * 1.05 * this.doorT);
     }
-    // chiroqlar miltillashi
-    if (Math.random() < dt * 0.4) this.flickerT = 0.15 + Math.random() * 0.25;
+    if (this.lightMats) {
+      this.lightMats[0].opacity = 0.45 + Math.sin(t * 3) * 0.15;
+      this.lightMats[1].opacity = 0.12 + Math.sin(t * 1.7) * 0.04;
+    }
+    // chiroqlar miltillashi (yuqori bosqichlarda tez-tez)
+    if (Math.random() < dt * (0.3 + this.level * 0.12)) this.flickerT = 0.15 + Math.random() * (0.2 + this.level * 0.04);
     if (this.flickerT > 0) {
       this.flickerT -= dt;
       this.lampMesh.material.color.setScalar(Math.random() < 0.5 ? 0.35 : 1);

@@ -23,6 +23,8 @@ let room = null;
 let game = null;
 let screen = 'menu';
 let soloStart = false;
+const DIFF_NAMES = ['😌 Oson', '😐 Odatiy', '😈 Dahshat'];
+let myDiff = 1;
 let endPending = false;
 let autoDeadline = 0;
 let cfg = {};
@@ -69,6 +71,10 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 nameInput.value = store.get('sk_name') || tgUser?.first_name || '';
+{
+  const d = parseInt(store.get('sk_diff') ?? '1', 10);
+  myDiff = d >= 0 && d <= 2 ? d : 1;
+}
 function playerName() {
   let n = nameInput.value.trim().slice(0, 16);
   if (!n) n = tgUser?.first_name || "O'yinchi" + Math.floor(Math.random() * 90 + 10);
@@ -202,6 +208,11 @@ function renderLobby() {
   $('#b-start').disabled = !host || room.state !== 'lobby';
   $('#b-start').textContent = host ? `▶ BOSHLASH (${room.players.length}/4)` : 'Host boshlashini kuting...';
   $('#l-hint').textContent = room.pub ? "Tezkor o'yin: boshqa o'yinchilar ham qo'shilishi mumkin" : "Kodni do'stlaringizga yuboring · 1–4 kishi";
+  for (const b of document.querySelectorAll('#l-diff [data-d]')) {
+    b.classList.toggle('on', Number(b.dataset.d) === (room.diff ?? 1));
+    b.disabled = !host;
+  }
+  $('#l-diffnote').textContent = host ? "Qiyinlikni siz tanlaysiz · 10 bosqich" : `Qiyinlik: ${DIFF_NAMES[room.diff ?? 1]} · 10 bosqich`;
   autoDeadline = room.autoIn != null && room.state === 'lobby' ? Date.now() + room.autoIn * 1000 : 0;
   updateAuto();
 }
@@ -319,12 +330,20 @@ function onMsg(m) {
       loading(false);
       if (game && game.world.seed === m.seed) game.applySync(m, false);
       else {
-        beginGame({ seed: m.seed, players: m.players }, true);
+        beginGame({ seed: m.seed, players: m.players, level: m.level, diff: m.diff }, true);
         game.applySync(m, true);
       }
       break;
     case 'end':
       onEnd(m);
+      break;
+    case 'stage':
+      // bosqich o'tildi — 4 soniyadan keyin keyingisi boshlanadi
+      if (game) {
+        hud.banner(`✅ ${m.done}-BOSQICH O'TILDI`, m.next >= 10 ? 'Keyingisi — oxirgi, eng dahshatli bosqich...' : `Tayyorlaning: ${m.next}-bosqich boshlanmoqda...`, 'win');
+        sfx.chime();
+        haptic('success');
+      }
       break;
     case 'err':
       loading(false);
@@ -358,8 +377,11 @@ function beginGame(m, resumed = false) {
   sfx.ambience(true);
   game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic });
   if (!resumed) {
-    hud.banner('SUKUNAT', 'Kalitlarni toping. Suvga tegmang.', 'intro');
-    setTimeout(() => game && hud.banner(null), 2600);
+    const L = m.level || 1, nk = game.world.keys.length, dn = DIFF_NAMES[m.diff ?? 1];
+    if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${dn} · ${nk} ta kalitni toping`, 'intro');
+    else if (L >= 10) hud.banner('10-BOSQICH', `Oxirgi va eng dahshatlisi. ${game.world.monsters.length} ta monstr...`, 'dead');
+    else hud.banner(`${L}-BOSQICH`, `${dn} · ${nk} ta kalit · ${game.world.monsters.length} ta monstr`, 'intro');
+    setTimeout(() => game && hud.banner(null), 3000);
   }
   endPending = false;
   if (inTelegram && input.touch && tg.isVersionAtLeast?.('8.0')) {
@@ -386,11 +408,19 @@ function onEnd(m) {
   setTimeout(() => {
     endPending = false;
     stopGame();
-    const mine = m.res.find((r) => r.id === myId);
-    $('#end').className = 'screen ' + (m.win ? 'win' : 'lose');
-    $('#e-title').textContent = m.win ? (mine?.escaped ? 'QOCHIB QUTULDINGIZ' : "JAMOA QUTULDI") : 'HAMMA USHLANDI';
     const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, '0');
-    $('#e-sub').textContent = `Vaqt: ${mm}:${ss} · Qutulganlar: ${m.res.filter((r) => r.escaped).length}/${m.res.length}`;
+    const dn = DIFF_NAMES[m.diff ?? 1];
+    if (m.final) {
+      $('#end').className = 'screen final';
+      $('#e-title').textContent = "NURLI YO'L ✨";
+      $('#e-sub').textContent = `10 bosqichning hammasidan o'tdingiz! · ${dn} · Vaqt: ${mm}:${ss}`;
+      sfx.chime();
+      setTimeout(() => sfx.chime(), 450);
+    } else {
+      $('#end').className = 'screen ' + (m.win ? 'win' : 'lose');
+      $('#e-title').textContent = m.win ? 'QOCHIB QUTULDINGIZ' : 'HAMMA USHLANDI';
+      $('#e-sub').textContent = `${m.level || 1}-bosqichgacha yetdingiz · ${dn} · Vaqt: ${mm}:${ss}`;
+    }
     $('#e-list').innerHTML = m.res
       .map((r) => `<div class="slot" style="--c:${r.color}"><span class="dot"></span>${esc(r.name)}<span class="badge">${r.escaped ? '🚪 qutuldi' : '💀 ushlandi'}</span></div>`)
       .join('');
@@ -433,8 +463,22 @@ function inviteLink(code) {
 
 // ---------- Tugmalar ----------
 const tap = (sel, fn) => $(sel).addEventListener('click', (e) => { sfx.unlock(); sfx.click(); fn(e); });
-tap('#b-quick', () => { online().send({ t: 'quick' }); });
-tap('#b-create', () => { online().send({ t: 'create' }); });
+function renderDiff() {
+  for (const b of document.querySelectorAll('#diff-menu [data-d]')) b.classList.toggle('on', Number(b.dataset.d) === myDiff);
+}
+renderDiff();
+for (const b of document.querySelectorAll('[data-d]')) {
+  b.addEventListener('click', () => {
+    sfx.unlock();
+    sfx.click();
+    myDiff = Number(b.dataset.d);
+    store.set('sk_diff', String(myDiff));
+    renderDiff();
+    if (b.closest('#l-diff') && room && room.host === myId) conn?.send({ t: 'diff', d: myDiff });
+  });
+}
+tap('#b-quick', () => { const c = online(); c.send({ t: 'quick' }); c.send({ t: 'diff', d: myDiff }); });
+tap('#b-create', () => { const c = online(); c.send({ t: 'create' }); c.send({ t: 'diff', d: myDiff }); });
 tap('#b-join', () => {
   const code = $('#code').value.trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) return toast('Kod 4 ta harfdan iborat');
@@ -447,6 +491,7 @@ tap('#b-solo', () => {
   soloStart = true;
   conn.send({ t: 'hello', name: playerName() });
   conn.send({ t: 'create' });
+  conn.send({ t: 'diff', d: myDiff });
 });
 tap('#b-start', () => conn?.send({ t: 'start' }));
 tap('#b-leave', () => leave());

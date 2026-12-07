@@ -61,7 +61,21 @@ export class Sfx {
         curve[i] = Math.tanh(x * 6);
       }
       this.distCurve = curve;
+      // aks-sado (katta bo'sh zal): sun'iy impuls javobi
+      const irLen = Math.floor(ctx.sampleRate * 3.2);
+      const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = ir.getChannelData(ch);
+        for (let i = 0; i < irLen; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.6) * (i < 400 ? i / 400 : 1);
+      }
+      this.verb = ctx.createConvolver();
+      this.verb.buffer = ir;
+      this.verbIn = ctx.createGain();
+      this.verbIn.gain.value = 0.7;
+      this.verbIn.connect(this.verb).connect(this.master);
+      this.samples = {};
       this._ambient();
+      this._loadSamples();
     }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
   }
@@ -87,17 +101,45 @@ export class Sfx {
     return this.ctx && !this.muted;
   }
 
-  _out(vol, pan = 0) {
+  // vol: balandlik, pan: chap/o'ng, wet: aks-sado miqdori
+  _out(vol, pan = 0, wet = 0.25) {
     const g = this.ctx.createGain();
     g.gain.value = vol;
+    let node = g;
     if (this.ctx.createStereoPanner) {
       const p = this.ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, pan));
-      g.connect(p).connect(this.master);
-    } else g.connect(this.master);
+      g.connect(p);
+      node = p;
+    }
+    node.connect(this.master);
+    if (wet > 0 && this.verbIn) {
+      const w = this.ctx.createGain();
+      w.gain.value = wet;
+      node.connect(w).connect(this.verbIn);
+    }
     return g;
   }
 
+  // Tayyor ovoz fayli: monster.mp3 — monstr qichqirig'i (bo'lmasa, sintez ishlatiladi)
+  _loadSamples() {
+    for (const name of ['monster']) {
+      fetch(name + '.mp3')
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
+        .then((b) => this.ctx.decodeAudioData(b))
+        .then((buf) => { this.samples[name] = buf; })
+        .catch(() => {});
+    }
+  }
+
+  _play(buf, vol, pan, rate = 1, wet = 0.35, offset = 0) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    src.connect(this._out(vol, pan, wet));
+    src.start(this.ctx.currentTime, offset);
+    return src;
+  }
   _noise() {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noiseBuf;
@@ -118,79 +160,117 @@ export class Sfx {
     amb.gain.value = 0.0;
     amb.connect(this.master);
     this.amb = amb;
-    // past g'uvillash
+    // juda past g'uvillash (shovqinsiz)
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 260;
+    lp.frequency.value = 180;
     lp.connect(amb);
-    for (const f of [55, 55.7, 82.4]) {
+    for (const f of [55, 55.6, 82.4]) {
       const o = ctx.createOscillator();
       o.type = 'triangle';
       o.frequency.value = f;
       const g = ctx.createGain();
-      g.gain.value = 0.11;
+      g.gain.value = 0.07;
       o.connect(g).connect(lp);
       o.start();
     }
-    // lampa vizillashi
-    const hum = ctx.createOscillator();
-    hum.type = 'sawtooth';
-    hum.frequency.value = 120;
-    const hb = ctx.createBiquadFilter();
-    hb.type = 'bandpass';
-    hb.frequency.value = 2400;
-    hb.Q.value = 8;
-    const hg = ctx.createGain();
-    hg.gain.value = 0.012;
-    hum.connect(hb).connect(hg).connect(amb);
-    hum.start();
-    // suv chayqalishi
-    const n = this._noise();
-    const nl = ctx.createBiquadFilter();
-    nl.type = 'lowpass';
-    nl.frequency.value = 650;
-    const ng = ctx.createGain();
-    ng.gain.value = 0.05;
-    const lfo = ctx.createOscillator();
-    lfo.frequency.value = 0.23;
-    const lg = ctx.createGain();
-    lg.gain.value = 0.035;
-    lfo.connect(lg).connect(ng.gain);
-    n.connect(nl).connect(ng).connect(amb);
-    n.start();
-    lfo.start();
-    // monstr xirillashi (yaqinlashganda)
-    const gn = this._noise();
-    const gl = ctx.createBiquadFilter();
-    gl.type = 'bandpass';
-    gl.frequency.value = 220;
-    gl.Q.value = 1.5;
-    const gg = ctx.createGain();
-    gg.gain.value = 0;
-    const glfo = ctx.createOscillator();
-    glfo.frequency.value = 5.5;
-    const glg = ctx.createGain();
-    glg.gain.value = 0.5;
-    const gmod = ctx.createGain();
-    gmod.gain.value = 0.5;
-    glfo.connect(glg).connect(gmod.gain);
-    gn.connect(gl).connect(gmod).connect(gg).connect(this.master);
-    gn.start();
-    glfo.start();
-    this.growlGain = gg;
   }
 
+  // Aks-sadoli suv tomchisi
+  drip(vol = 0.15, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const out = this._out(vol, pan, 0.9);
+    const f = 900 + Math.random() * 1300;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * 0.5, t + 0.05);
+    o.frequency.exponentialRampToValueAtTime(f * 1.15, t + 0.09);
+    const g = ctx.createGain();
+    this._env(g, t, 0.002, 0.9, 0.13);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + 0.16);
+  }
+
+  _dripLoop() {
+    if (!this.ambOn) return;
+    if (!this.hidden) {
+      this.drip(0.06 + Math.random() * 0.16, Math.random() * 1.6 - 0.8);
+      if (Math.random() < 0.25) setTimeout(() => this.drip(0.05 + Math.random() * 0.08, Math.random() * 1.6 - 0.8), 120 + Math.random() * 200);
+    }
+    this.dripTimer = setTimeout(() => this._dripLoop(), 400 + Math.random() * 2000);
+  }
   ambience(on) {
     if (!this.ctx) return;
     this.amb.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.8);
-    if (!on) this.growlGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2);
+    this.ambOn = on;
+    clearTimeout(this.dripTimer);
+    if (on) this._dripLoop();
   }
-
   setDanger(x) {
-    if (!this.ctx) return;
-    this.growlGain.gain.setTargetAtTime(x * 0.5, this.ctx.currentTime, 0.15);
+    // xavf oshganda past g'uvillash kuchayadi (yurak urishi alohida)
+    if (!this.ctx || !this.ambOn) return;
+    this.amb.gain.setTargetAtTime(1 + x * 1.5, this.ctx.currentTime, 0.3);
   }
 
+  // Monstr nafasi: mode 0 — uxlayapti (xurrak), 1 — oddiy, 2 — tez (ov paytida)
+  breath(vol = 0.5, pan = 0, mode = 1) {
+    if (!this.ok || vol < 0.02) return;
+    if (this.samples?.breath) {
+      this._play(this.samples.breath, vol, pan, mode === 2 ? 1.15 : mode === 0 ? 0.85 : 1, 0.4);
+      return;
+    }
+    const ctx = this.ctx, t = ctx.currentTime;
+    const sp = mode === 2 ? 0.55 : mode === 0 ? 1.35 : 1;
+    const inD = 0.8 * sp, exD = 1.1 * sp;
+    const out = this._out(vol * 0.9, pan, 0.4);
+    // nafas olish (ichkariga, xirillab)
+    const n1 = this._noise();
+    const b1 = ctx.createBiquadFilter();
+    b1.type = 'bandpass';
+    b1.Q.value = 1.6;
+    b1.frequency.setValueAtTime(420, t);
+    b1.frequency.linearRampToValueAtTime(950, t + inD);
+    const g1 = ctx.createGain();
+    g1.gain.setValueAtTime(0.0001, t);
+    g1.gain.linearRampToValueAtTime(0.35, t + inD * 0.7);
+    g1.gain.linearRampToValueAtTime(0.0001, t + inD);
+    n1.connect(b1).connect(g1).connect(out);
+    n1.start(t);
+    n1.stop(t + inD + 0.05);
+    // chiqarish (baland, pastroq, xirillagan)
+    const t2 = t + inD + 0.08;
+    const n2 = this._noise();
+    const b2 = ctx.createBiquadFilter();
+    b2.type = 'bandpass';
+    b2.Q.value = 1.1;
+    b2.frequency.setValueAtTime(900, t2);
+    b2.frequency.exponentialRampToValueAtTime(320, t2 + exD);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, t2);
+    g2.gain.linearRampToValueAtTime(0.6, t2 + 0.12);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t2 + exD);
+    n2.connect(b2).connect(g2).connect(out);
+    n2.start(t2);
+    n2.stop(t2 + exD + 0.05);
+    // tomoqdagi xirillash (uyquda xurrak kabi kuchliroq)
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(mode === 0 ? 48 : 62, t2);
+    o.frequency.linearRampToValueAtTime(mode === 0 ? 40 : 52, t2 + exD);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+    const g3 = ctx.createGain();
+    g3.gain.setValueAtTime(0.0001, t2);
+    g3.gain.linearRampToValueAtTime(mode === 0 ? 0.32 : 0.16, t2 + 0.15);
+    g3.gain.exponentialRampToValueAtTime(0.0001, t2 + exD);
+    o.connect(lp).connect(g3).connect(out);
+    o.start(t2);
+    o.stop(t2 + exD + 0.05);
+  }
   splash(vol = 1, pan = 0, big = true) {
     if (!this.ok) return;
     const ctx = this.ctx, t = ctx.currentTime;
@@ -266,6 +346,10 @@ export class Sfx {
 
   screech(vol = 1, pan = 0) {
     if (!this.ok) return;
+    if (this.samples?.monster) {
+      this._play(this.samples.monster, Math.min(1.3, vol * 0.95), pan, 0.9 + Math.random() * 0.18, 0.45);
+      return;
+    }
     const ctx = this.ctx, t = ctx.currentTime;
     const out = this._out(vol * 0.55, pan);
     const ws = ctx.createWaveShaper();
@@ -369,7 +453,8 @@ export class Sfx {
 
   caught() {
     if (!this.ok) return;
-    this.screech(1.4, 0);
+    if (this.samples?.monster) this._play(this.samples.monster, 1.4, 0, 0.82, 0.3);
+    else this.screech(1.4, 0);
     const ctx = this.ctx, t = ctx.currentTime;
     const o = ctx.createOscillator();
     o.frequency.setValueAtTime(90, t);

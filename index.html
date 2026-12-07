@@ -56,6 +56,9 @@
       <p class="tag">Ular ko'r. Lekin hammasini eshitadi.</p>
     </div>
     <label class="field"><span>Ismingiz</span><input id="name" maxlength="16" placeholder="Ism kiriting" autocomplete="off"></label>
+    <div class="field"><span>Qiyinlik (monstr tezligi)</span>
+      <div class="seg" id="diff-menu"><button data-d="0">😌 Oson</button><button data-d="1">😐 Odatiy</button><button data-d="2">😈 Dahshat</button></div>
+    </div>
     <button class="btn primary" id="b-quick">⚡ Tezkor o'yin</button>
     <button class="btn" id="b-create">➕ Do'stlar bilan xona</button>
     <div class="row">
@@ -70,7 +73,9 @@
         <li>👹 2 ta monstr <b>ko'r</b>. Ular faqat tovushga yuguradi — shamoldek tez.</li>
         <li>⬆️ Platformadan platformaga sakrang. Suvga tushsangiz — darhol yaqin platformaga chiqing (<b>CHIQ</b> tugmasi).</li>
         <li>💀 Suvda qolib ketsangiz — ushlanasiz. Keyin do'stlaringizni kuzatasiz.</li>
-        <li>🔑 3 ta kalitni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>
+        <li>🔑 Kalitlarni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>
+        <li>🏁 10 ta bosqich: kimdir eshikdan chiqsa, keyingi bosqich boshlanadi (ushlanganlar ham qaytadi). Har bosqichda monstrlar tezroq va ko'proq, platformalar kamroq. 10-bosqichdan o'tsangiz — nurli yo'l ✨</li>
+        <li>😈 Qiyinlik: Oson, Odatiy yoki Dahshat — monstrlar tezligi va eshitishi o'zgaradi.</li>
         <li>🪨 Tosh oting — monstrlarni boshqa tomonga chalg'iting. Platformalarda tosh uyumlari bor.</li>
         <li>💬 Signal bering: "Bu yoqqa!", "Monstr bor!" — do'stlaringiz ekranida belgi chiqadi. Ushlanganlar ham signal bera oladi.</li>
         <li>⚠️ Yoriq platformalar 1.5 soniyada cho'kib ketadi.</li>
@@ -88,6 +93,8 @@
     <p class="small">XONA KODI</p>
     <div id="l-code" class="code">----</div>
     <button class="btn" id="b-invite">📨 Do'stlarni chaqirish</button>
+    <div class="seg" id="l-diff"><button data-d="0">😌 Oson</button><button data-d="1">😐 Odatiy</button><button data-d="2">😈 Dahshat</button></div>
+    <p class="small" id="l-diffnote"></p>
     <div id="l-players" class="slots"></div>
     <p class="small" id="l-hint">1 dan 4 kishigacha o'ynash mumkin</p>
     <p class="auto" id="l-auto"></p>
@@ -99,6 +106,7 @@
 <!-- Natija -->
 <div id="end" class="screen hidden">
   <div class="box">
+    <div class="rays"></div>
     <h1 id="e-title">...</h1>
     <p class="tag" id="e-sub"></p>
     <div id="e-list" class="slots"></div>
