@@ -90,118 +90,131 @@ export function posePlayer(m, phase, spd, mode, t) {
   }
 }
 
-// ---------- Monstr: ko'r, egilib to'rt oyoqda yuradi ----------
+// ---------- Monstr: ko'r, gorilladek bukchaygan, uzun qo'lli, ho'l qora teri ----------
 export function makeMonster() {
   const g = new THREE.Group();
-  const skin = M({ color: 0x5c6357, roughness: 0.45, metalness: 0.05 });
-  const skinDark = M({ color: 0x353a32, roughness: 0.7 });
-  const mouthM = M({ color: 0x1a0505, roughness: 1 });
-  const toothM = M({ color: 0xd8cfb2, roughness: 0.35 });
+  const skin = M({ color: 0x272622, roughness: 0.32, metalness: 0.12 });   // ho'l, yaltiroq teri
+  const bone = M({ color: 0x45423a, roughness: 0.6 });
+  const mouthM = M({ color: 0x3a0606, roughness: 0.9 });
+  const toothM = M({ color: 0xe6dfc6, roughness: 0.3 });
   const body = new THREE.Group();
-  body.position.y = 1.05;
+  body.position.y = 1.32;
   g.add(body);
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.5, 18, 14), skin);
-  torso.scale.set(0.78, 0.62, 1.3);
-  torso.rotation.x = -0.18;
+  // ko'krak va yelkalar (katta), bel va son (kichik)
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.55, 20, 16), skin);
+  torso.scale.set(1.05, 0.8, 0.85);
+  torso.position.set(0, 0.15, 0.22);
+  torso.rotation.x = -0.35;
   body.add(torso);
-  const hump = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 10), skin);
-  hump.position.set(0, 0.18, 0.25);
-  hump.scale.set(1, 0.8, 1.1);
-  body.add(hump);
-  for (let i = 0; i < 8; i++) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), skinDark);
-    b.position.set(0, 0.3 + Math.sin((i / 7) * Math.PI) * 0.16, -0.62 + i * 0.16);
-    body.add(b);
+  const hips = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), skin);
+  hips.scale.set(0.85, 0.72, 1.0);
+  hips.position.set(0, -0.12, -0.45);
+  body.add(hips);
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.27, 14, 10), skin);
+    sh.position.set(sx * 0.42, 0.28, 0.36);
+    body.add(sh);
+  }
+  // umurtqa: teri ostidan bo'rtib chiqqan suyaklar
+  const vGeo = new THREE.SphereGeometry(0.06, 8, 6);
+  for (let i = 0; i < 10; i++) {
+    const t = i / 9;
+    const v = new THREE.Mesh(vGeo, bone);
+    v.scale.set(1.3, 0.6, 1.0);
+    v.position.set(0, 0.2 + Math.sin(t * Math.PI) * 0.33, -0.75 + t * 1.25);
+    body.add(v);
   }
   // qovurg'alar
-  for (let i = 0; i < 4; i++) {
-    for (const s of [-1, 1]) {
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.018, 4, 10, Math.PI * 0.55), skinDark);
-      rib.position.set(s * 0.06, 0.02, -0.15 + i * 0.13);
-      rib.rotation.set(0, s > 0 ? Math.PI / 2 : -Math.PI / 2, s > 0 ? -0.3 : 0.3);
+  for (let i = 0; i < 5; i++) {
+    for (const sx of [-1, 1]) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.016, 4, 12, Math.PI * 0.5), bone);
+      rib.position.set(sx * 0.03, 0.12, 0.0 + i * 0.12);
+      rib.rotation.set(0, sx > 0 ? Math.PI / 2 : -Math.PI / 2, sx > 0 ? -0.25 : 0.25);
       body.add(rib);
     }
   }
+  // bo'yin va bosh — yelkadan pastga osilib turadi
   const neck = new THREE.Group();
-  neck.position.set(0, 0.2, 0.6);
+  neck.position.set(0, 0.22, 0.68);
   body.add(neck);
-  const neckM = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.17, 0.5, 10), skin);
-  neckM.rotation.x = Math.PI / 2 - 0.45;
-  neckM.position.set(0, 0.08, 0.2);
+  const neckM = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 0.42, 10), skin);
+  neckM.rotation.x = Math.PI / 2 + 0.5;
+  neckM.position.set(0, -0.06, 0.15);
   neck.add(neckM);
   const head = new THREE.Group();
-  head.position.set(0, 0.17, 0.46);
+  head.position.set(0, -0.12, 0.38);
   neck.add(head);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), skin);
-  skull.scale.set(0.85, 0.92, 1.18);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 12), skin);
+  skull.scale.set(0.8, 0.82, 1.35);
   head.add(skull);
-  // ko'z o'rnida faqat bitib ketgan teri
-  for (const s of [-1, 1]) {
-    const scar = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), skinDark);
-    scar.scale.set(1.4, 0.3, 0.5);
-    scar.position.set(s * 0.1, 0.07, 0.26);
-    head.add(scar);
+  // ko'z o'rnida — chuqur, bitib ketgan teri (ko'r)
+  for (const sx of [-1, 1]) {
+    const pit = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), M({ color: 0x0c0c0a, roughness: 1 }));
+    pit.scale.set(1.5, 0.45, 0.5);
+    pit.position.set(sx * 0.1, 0.08, 0.27);
+    head.add(pit);
   }
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 8), mouthM);
-  mouth.scale.set(1.0, 0.5, 0.6);
-  mouth.position.set(0, -0.1, 0.19);
+  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 8), mouthM);
+  mouth.scale.set(0.95, 0.5, 0.85);
+  mouth.position.set(0, -0.1, 0.16);
   head.add(mouth);
-  const toothGeo = new THREE.ConeGeometry(0.018, 0.08, 5);
-  for (let i = 0; i < 8; i++) {
+  const toothGeo = new THREE.ConeGeometry(0.02, 0.11, 5);
+  for (let i = 0; i < 11; i++) {
     const tt = new THREE.Mesh(toothGeo, toothM);
-    const a = (i / 7 - 0.5) * 2.2;
-    tt.position.set(Math.sin(a) * 0.14, -0.08, 0.2 + Math.cos(a) * 0.08);
+    const a = (i / 10 - 0.5) * 2.4;
+    tt.position.set(Math.sin(a) * 0.16, -0.08, 0.17 + Math.cos(a) * 0.15);
     tt.rotation.x = Math.PI;
     head.add(tt);
   }
   const jaw = new THREE.Group();
-  jaw.position.set(0, -0.11, 0.02);
+  jaw.position.set(0, -0.13, -0.02);
   head.add(jaw);
-  const jawM = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), skin);
-  jawM.scale.set(0.85, 0.5, 1.15);
-  jawM.position.set(0, 0.0, 0.1);
+  const jawM = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), skin);
+  jawM.scale.set(0.85, 0.65, 1.4);
+  jawM.position.set(0, 0.0, 0.13);
   jaw.add(jawM);
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 9; i++) {
     const tt = new THREE.Mesh(toothGeo, toothM);
-    const a = (i / 6 - 0.5) * 2.0;
-    tt.position.set(Math.sin(a) * 0.13, 0.02, 0.12 + Math.cos(a) * 0.1);
+    const a = (i / 8 - 0.5) * 2.2;
+    tt.position.set(Math.sin(a) * 0.15, 0.03, 0.14 + Math.cos(a) * 0.17);
     jaw.add(tt);
   }
-  const limb = (len1, len2, r) => {
+  // oyoq-qo'llar: oldingilari uzun va yo'g'on (qo'llarda yuradi)
+  const clawGeo = new THREE.ConeGeometry(0.022, 0.16, 5);
+  const limb = (len1, len2, r, claws) => {
     const upper = new THREE.Group();
-    const um = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.7, len1, 8), skin);
+    const um = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.75, len1, 9), skin);
     um.position.y = -len1 / 2;
     upper.add(um);
     const lower = new THREE.Group();
     lower.position.y = -len1;
     upper.add(lower);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(r * 0.85, 8, 6), skin);
-    lower.add(knob);
-    const lm = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r * 0.45, len2, 8), skin);
+    lower.add(new THREE.Mesh(new THREE.SphereGeometry(r * 0.85, 8, 6), skin));
+    const lm = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.75, r * 0.5, len2, 9), skin);
     lm.position.y = -len2 / 2;
     lower.add(lm);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(r * 2.4, 0.05, r * 3), skinDark);
-    hand.position.set(0, -len2, 0.06);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(r * 2.6, 0.06, r * 2.4), skin);
+    hand.position.set(0, -len2, 0.05);
     lower.add(hand);
-    for (let c = -1; c <= 1; c++) {
-      const claw = new THREE.Mesh(toothGeo, toothM);
+    for (let c = 0; c < claws; c++) {
+      const claw = new THREE.Mesh(clawGeo, toothM);
       claw.rotation.x = Math.PI / 2;
-      claw.position.set(c * r * 0.8, -len2, 0.06 + r * 1.8);
+      claw.position.set((c - (claws - 1) / 2) * r * 0.7, -len2, 0.1 + r * 1.6);
       lower.add(claw);
     }
     return { upper, lower };
   };
-  const FL = limb(0.72, 0.78, 0.09), FR = limb(0.72, 0.78, 0.09);
-  const HL = limb(0.55, 0.66, 0.11), HR = limb(0.55, 0.66, 0.11);
-  FL.upper.position.set(-0.33, 0.12, 0.48);
-  FR.upper.position.set(0.33, 0.12, 0.48);
-  HL.upper.position.set(-0.3, -0.04, -0.55);
-  HR.upper.position.set(0.3, -0.04, -0.55);
-  FL.b = [-0.35, 0.3, 0]; FR.b = [-0.35, 0.3, Math.PI];
-  HL.b = [-0.45, 0.75, Math.PI]; HR.b = [-0.45, 0.75, 0];
+  const FL = limb(0.8, 0.85, 0.12, 4), FR = limb(0.8, 0.85, 0.12, 4);
+  const HL = limb(0.6, 0.7, 0.13, 3), HR = limb(0.6, 0.7, 0.13, 3);
+  FL.upper.position.set(-0.52, 0.15, 0.42);
+  FR.upper.position.set(0.52, 0.15, 0.42);
+  HL.upper.position.set(-0.32, -0.2, -0.55);
+  HR.upper.position.set(0.32, -0.2, -0.55);
+  FL.b = [-0.55, 0.5, 0]; FR.b = [-0.55, 0.5, Math.PI];
+  HL.b = [-0.6, 1.1, Math.PI]; HR.b = [-0.6, 1.1, 0];
   body.add(FL.upper, FR.upper, HL.upper, HR.upper);
-  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR] };
-  g.scale.setScalar(1.15);
+  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8 };
+  g.scale.setScalar(1.3);
   return g;
 }
 
@@ -216,20 +229,20 @@ export function poseMonster(m, t, phase, spd, s) {
     L.upper.rotation.x = L.b[0] + Math.sin(p) * amp * walk;
     L.lower.rotation.x = L.b[1] + Math.max(0, Math.cos(p)) * 0.55 * walk;
   }
-  const breath = Math.sin(t * (s === 0 ? 1.3 : 2.6)) * 0.025;
-  u.torso.scale.y = 0.62 + breath;
-  u.body.position.y = 1.05 - run * 0.2 + Math.abs(Math.sin(phase)) * 0.06 * walk + (s === 0 ? -0.12 : 0);
+  const breath = Math.sin(t * (s === 0 ? 1.3 : 2.6)) * 0.03;
+  u.torso.scale.y = u.torsoY + breath;
+  u.body.position.y = u.bodyY - run * 0.2 + Math.abs(Math.sin(phase)) * 0.06 * walk + (s === 0 ? -0.15 : 0);
   u.body.rotation.x = run * 0.22;
   u.body.rotation.z = Math.sin(phase) * 0.05 * walk;
   let nx = 0.15, hy = 0, hz = 0, jaw = 0.08;
   switch (s) {
     case 0: nx = 0.55; jaw = 0.02; hy = Math.sin(t * 0.4) * 0.15; break;
-    case 1: nx = -0.55; hz = Math.sin(t * 40) * 0.12; jaw = 0.75; break;
-    case 2: nx = 0.05; jaw = 0.4 + Math.sin(t * 18) * 0.12; hy = Math.sin(t * 9) * 0.05; break;
-    case 3: nx = 0.2 + Math.sin(t * 1.7) * 0.15; hy = Math.sin(t * 1.1) * 0.7; hz = Math.sin(t * 0.8) * 0.35; jaw = 0.12; break;
+    case 1: nx = -0.5; hz = Math.sin(t * 40) * 0.12; jaw = 0.95; break;
+    case 2: nx = 0.0; jaw = 0.5 + Math.sin(t * 18) * 0.15; hy = Math.sin(t * 9) * 0.05; break;
+    case 3: nx = 0.2 + Math.sin(t * 1.7) * 0.15; hy = Math.sin(t * 1.1) * 0.7; hz = Math.sin(t * 0.8) * 0.35; jaw = 0.15; break;
     case 4: nx = 0.3; hy = Math.sin(t * 0.7) * 0.3; jaw = 0.05; break;
-    case 5: nx = 0.18 + Math.sin(t * 1.3) * 0.1; hy = Math.sin(t * 0.9) * 0.55; hz = Math.sin(t * 0.6) * 0.25; jaw = 0.15; break;
-    case 6: nx = 0.75; jaw = 0.25 + Math.abs(Math.sin(t * 10)) * 0.55; hz = Math.sin(t * 13) * 0.1; break;
+    case 5: nx = 0.18 + Math.sin(t * 1.3) * 0.1; hy = Math.sin(t * 0.9) * 0.55; hz = Math.sin(t * 0.6) * 0.25; jaw = 0.18; break;
+    case 6: nx = 0.75; jaw = 0.3 + Math.abs(Math.sin(t * 10)) * 0.65; hz = Math.sin(t * 13) * 0.1; break;
   }
   u.neck.rotation.x += (nx - u.neck.rotation.x) * 0.15;
   u.head.rotation.y += (hy - u.head.rotation.y) * 0.15;

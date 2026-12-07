@@ -5,7 +5,7 @@ import { tileTexture, waterNormalTexture, textTexture, boxUV, scaleUV } from './
 import { makePlayer, posePlayer, makeMonster, poseMonster, makeKey, makePile, makeStone, makeNameTag } from './models.js';
 
 const T = 2.4; // bitta tekstura = 2.4 m (8 kafel)
-const FOG = 0xcfcdb2;
+const FOG = 0xd3d0ae;
 const INTERP = 110;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -283,9 +283,9 @@ export class Game {
       new THREE.PlaneGeometry(w, h),
       new THREE.MeshBasicMaterial({ map: textTexture(text, opts), transparent: true, depthWrite: false })
     );
-    const warn = decal('SUVGA TEGMA', 7, 1.75, { font: 'bold 96px Impact, Haettenschweiler, system-ui', color: 'rgba(120,10,8,0.85)', stroke: null, drip: true });
+    const warn = decal('SUVGA TEGMA', 4.8, 1.2, { font: 'bold 96px Impact, Haettenschweiler, system-ui', color: 'rgba(120,10,8,0.85)', stroke: null, drip: true });
     warn.rotation.x = -Math.PI / 2;
-    warn.position.set(0, 0.012, C.START_EDGE + 2.4);
+    warn.position.set(0, 0.012, C.START_EDGE + 1.8);
     s.add(warn);
     const hear = decal('ULAR ESHITADI', 7, 1.75, { font: 'bold 92px Impact, Haettenschweiler, system-ui', color: 'rgba(110,8,6,0.9)', stroke: null, drip: true });
     hear.rotation.y = -Math.PI / 2;
@@ -1120,15 +1120,16 @@ export class Game {
     } else {
       const f = this.focus();
       const tx = f.x, ty = (f.y || 0) + 1.45, tz = f.z;
-      const dist = me.alive ? 3.1 : 4.4;
-      let cx = tx - dx * dist, cy = ty - dy * dist + 0.35, cz = tz - dz * dist;
+      // kamera biroz balandroqda: qahramon ekranning pastki qismida, markaz ochiq
+      const dist = me.alive ? 3.4 : 4.6;
+      let cx = tx - dx * dist, cy = ty - dy * dist + 0.85, cz = tz - dz * dist;
       cz = clamp(cz, C.Z_END + 0.3, C.Z_START - 0.3);
       const inTunnel = Math.abs(cz - this.world.lair.z) < C.TUNNEL_HALF - 0.4;
       cx = clamp(cx, -C.HALL_X + 0.3, (inTunnel ? C.TUNNEL_END : C.HALL_X) - 0.3);
       cy = clamp(cy, C.WATER_Y + 0.25, C.CEIL_Y - 0.3);
       if (cy < 0.15) [cx, cz] = collideXZ(this.world, cx, cz, 0.2, this.collapsed, true);
       cam.position.set(cx, cy, cz);
-      cam.lookAt(tx + dx * 2, ty + dy * 2, tz + dz * 2);
+      cam.lookAt(tx + dx * 6, ty + dy * 6 - 0.2, tz + dz * 6);
     }
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
