@@ -66,10 +66,18 @@ const server = http.createServer((req, res) => {
       res.writeHead(404, { 'content-type': 'text/plain' });
       return res.end('404');
     }
+    // Har safar yangi versiyani tekshiradi (o'zgarmagan bo'lsa 304 — tez), shuning uchun
+    // GitHub'ga yangi fayl yuklanganda Telegram eski nusxani ko'rsatib qolmaydi.
+    const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    const headers = { 'cache-control': 'no-cache', etag };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
     res.writeHead(200, {
+      ...headers,
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'content-length': st.size,
-      'cache-control': p.endsWith('.html') ? 'no-cache' : 'public, max-age=300',
     });
     fs.createReadStream(file).pipe(res);
   });
