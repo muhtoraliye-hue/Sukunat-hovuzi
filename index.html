@@ -39,6 +39,7 @@
 <div id="hud" class="hidden">
   <div class="top">
     <button id="b-exit" class="ibtn" aria-label="Chiqish">✕</button>
+    <button id="b-set2" class="ibtn" aria-label="Sozlamalar">⚙</button>
     <div class="chip">🔑 <b id="h-keys">0/3</b></div>
     <div class="chip">🪨 <b id="h-stones">3</b></div>
     <div class="chip mini hidden" id="c-silver" title="Kumush kalit">🗝</div>
@@ -56,6 +57,8 @@
   <div id="hidden">🫥 YASHIRINDINGIZ · jim turing</div>
   <div id="edgewarn">⚠ CHETDAN UZOQLASHING!</div>
   <div id="chatlog"></div>
+  <div id="tut" class="hidden"><span id="tut-step">1/8</span><p id="tut-text"></p><button id="tut-skip">⏭</button></div>
+  <div id="mongrace">Odamlar yashirinmoqda... <b>8</b></div>
   <div id="rescue">🔓 <span id="rescue-name"></span>ni qutqaryapsiz...<div class="bar"><i id="rescue-fill"></i></div></div>
   <div id="talkind">🎙 Gapiring... <b id="talk-left">4.0</b></div>
   <div id="pc-hint">WASD — yurish · Sichqoncha — qarash · Space — sakrash/chiqish · Shift — jim yurish · E — tosh · C — kamera · F — fonarik · V (bosib turing) — ratsiya · Enter — chat · 1–4 — signal</div>
@@ -75,6 +78,10 @@
     </div>
     <p id="lv-msg"></p>
     <label class="field"><span>Ismingiz</span><input id="name" maxlength="16" placeholder="Ism kiriting" autocomplete="off"></label>
+    <div class="field"><span>Rolingiz</span>
+      <div class="seg cls" id="cls-menu"><button data-cls="medic">🩺 Medik</button><button data-cls="elec">🔋 Elektrik</button><button data-cls="scout">🧭 Skaut</button><button data-cls="thrower">🪨 Otuvchi</button></div>
+      <p class="cls-desc small"></p>
+    </div>
     <div class="field"><span>Qiyinlik (monstr tezligi)</span>
       <div class="seg" id="diff-menu"><button data-d="0">😌 Oson</button><button data-d="1">😐 Odatiy</button><button data-d="2">😈 Dahshat</button></div>
     </div>
@@ -85,6 +92,11 @@
       <button class="btn" id="b-join">Kirish</button>
     </div>
     <button class="btn ghost" id="b-solo">🕯 Yolg'iz o'ynash</button>
+    <button class="btn ghost" id="b-tut">📚 O'rganish (1 daqiqa)</button>
+    <div class="row two">
+      <button class="btn ghost" id="b-ward"><span id="b-ward-n">🎩</span> Kiyimlar</button>
+      <button class="btn ghost" id="b-set">⚙️ Sozlamalar</button>
+    </div>
     <details class="how">
       <summary>Qanday o'ynaladi?</summary>
       <ul>
@@ -98,6 +110,11 @@
         <li>🔓 Do'stingiz ushlansa — u qafasga tushadi. Rangli nurga borib, qafas yonida 1 soniya turing — u qaytadi!</li>
         <li>✏️ Chat: ushlanganlar ham yozadi — kuzatib turib "orqangda monstr!" deb ogohlantiring.</li>
         <li>🗺 Har bosqichda boshqa joy: katta Hovuz zali, past shiftli Yerto'la, tor Kanalizatsiya tunneli.</li>
+        <li>👁 4-bosqichdan <b>Ko'ruvchi</b> keladi: eshitmaydi, lekin <b>fonarik nurini ko'radi</b>. Uning bitta katta ko'zi bor — yaqinlashsa fonarikni o'chiring yoki nurni boshqa tomonga qarating!</li>
+        <li>🎭 Rollar: 🩺 Medik — tez qutqaradi, 🔋 Elektrik — batareya uzoq, 🧭 Skaut — kalitlarni uzoqdan ko'radi, 🪨 Otuvchi — ko'p tosh.</li>
+        <li>⚡ Tasodifiy hodisalar: tok o'chadi, sirena chalinadi, zilzila bo'ladi, suv ko'tariladi.</li>
+        <li>😈 "Monstr o'yinchi" rejimi: lobbida tanlang — bittangiz monstr bo'lasiz. Monstr ko'r: faqat tovush to'lqinlarini ko'radi.</li>
+        <li>🎩 Kiyimlar: yutuqlarni bajarib bosh kiyim va niqoblarni oching.</li>
         <li>⬆️ Platformadan platformaga sakrang. Suvga tushsangiz — darhol yaqin platformaga chiqing (<b>CHIQ</b> tugmasi).</li>
         <li>💀 Suvda qolib ketsangiz — ushlanasiz. Keyin do'stlaringizni kuzatasiz.</li>
         <li>🔑 Kalitlarni toping — chiqish eshigi ochiladi. Eshik ochilganda katta shovqin bo'ladi!</li>
@@ -120,10 +137,13 @@
     <p class="small">XONA KODI</p>
     <div id="l-code" class="code">----</div>
     <button class="btn" id="b-invite">📨 Do'stlarni chaqirish</button>
+    <div class="seg" id="l-mode"><button data-mode="coop">👥 Hamkorlik</button><button data-mode="hunt">😈 Monstr o'yinchi</button></div>
     <div class="seg" id="l-diff"><button data-d="0">😌 Oson</button><button data-d="1">😐 Odatiy</button><button data-d="2">😈 Dahshat</button></div>
     <p class="small" id="l-diffnote"></p>
     <div id="l-players" class="slots"></div>
     <p class="small" id="l-hint">1 dan 4 kishigacha o'ynash mumkin</p>
+    <div class="seg cls" id="l-cls"><button data-cls="medic">🩺 Medik</button><button data-cls="elec">🔋 Elektrik</button><button data-cls="scout">🧭 Skaut</button><button data-cls="thrower">🪨 Otuvchi</button></div>
+      <p class="cls-desc small"></p>
     <p class="auto" id="l-auto"></p>
     <button class="btn primary" id="b-start">▶ BOSHLASH</button>
     <button class="btn ghost" id="b-leave">← Chiqish</button>
@@ -139,6 +159,31 @@
     <div id="e-list" class="slots"></div>
     <button class="btn primary" id="b-again">Davom etish</button>
     <button class="btn ghost" id="b-menu">Menyu</button>
+  </div>
+</div>
+
+<!-- Kiyimlar -->
+<div id="wardrobe" class="screen hidden">
+  <div class="box">
+    <h2 class="wtitle">🎩 KIYIMLAR</h2>
+    <p class="small" id="w-count"></p>
+    <p class="small">Yutuqlarni bajarib yangi kiyimlarni oching. Do'stlaringiz ham ko'radi!</p>
+    <div id="w-grid"></div>
+    <button class="btn ghost" id="w-back">← Orqaga</button>
+  </div>
+</div>
+
+<!-- Sozlamalar -->
+<div id="settings" class="hidden">
+  <div class="sbox">
+    <h3>⚙️ Sozlamalar</h3>
+    <div class="field"><span>Grafika (telefon qotsa — "Past")</span>
+      <div class="seg" id="gfx-seg"><button data-gfx="0">🔋 Past</button><button data-gfx="1">⚖️ O'rta</button><button data-gfx="2">✨ Yuqori</button></div>
+    </div>
+    <div class="field"><span>Mening mikrofonim (ratsiya)</span><button class="tog" id="set-mic"></button></div>
+    <div class="field"><span>Do'stlar ovozi</span><button class="tog" id="set-hear"></button></div>
+    <div class="field"><span>O'yin ovozi: <b id="set-vol-v">100%</b></span><input type="range" id="set-vol" min="0" max="100" step="5"></div>
+    <button class="btn primary" id="set-close">Tayyor</button>
   </div>
 </div>
 

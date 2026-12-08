@@ -14,6 +14,7 @@ const APP_NAME = (process.env.APP_NAME || '').trim(); // BotFather /newapp qisqa
 // shuning uchun Telegram bilan aloqa bir marta uzilsa ham bot ishlashda davom etadi.
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const bot = {
+  invoiceLink: (...a) => invoiceLink(...a),
   username: (process.env.BOT_USERNAME || '').trim(),
   hookPath: TOKEN && APP_URL ? '/tg-hook/' + hash('path' + TOKEN).slice(0, 24) : '',
   secret: TOKEN ? hash('secret' + TOKEN).slice(0, 48) : '',
@@ -64,11 +65,58 @@ function gameUrl(room) {
   return room ? `${APP_URL}/?room=${room}` : `${APP_URL}/`;
 }
 
+// ---------- Telegram Stars: maxsus kiyimlar ----------
+// Narxni o'zgartirish uchun shu yerdagi "stars" sonini o'zgartiring.
+export const SHOP = {
+  horns: { title: '😈 Shayton shoxlari', desc: "SUKUNAT o'yinida qahramoningizga qizil shoxlar", stars: 25 },
+  halo: { title: "😇 Nur halqasi", desc: "Qorong'ida yonib turadigan oltin halqa", stars: 25 },
+};
+
+export async function invoiceLink(item, userId) {
+  const it = SHOP[item];
+  if (!TOKEN || !it) return null;
+  const r = await api('createInvoiceLink', {
+    title: it.title,
+    description: it.desc,
+    payload: JSON.stringify({ item, u: String(userId).slice(0, 20) }),
+    currency: 'XTR',
+    prices: [{ label: it.title, amount: it.stars }],
+  });
+  return r?.ok ? r.result : null;
+}
+
 export async function handleUpdate(u) {
+  // to'lovdan oldingi tekshiruv: 10 soniya ichida javob berish shart
+  if (u.pre_checkout_query) {
+    let ok = false;
+    try { ok = !!SHOP[JSON.parse(u.pre_checkout_query.invoice_payload).item]; } catch {}
+    try {
+      await api('answerPreCheckoutQuery', ok
+        ? { pre_checkout_query_id: u.pre_checkout_query.id, ok: true }
+        : { pre_checkout_query_id: u.pre_checkout_query.id, ok: false, error_message: 'Bu mahsulot topilmadi' });
+    } catch {}
+    return;
+  }
   const msg = u.message;
-  if (!msg || typeof msg.text !== 'string') return;
+  if (!msg) return;
+  if (msg.successful_payment) {
+    let title = 'kiyim';
+    try { title = SHOP[JSON.parse(msg.successful_payment.invoice_payload).item]?.title || title; } catch {}
+    try { await api('sendMessage', { chat_id: msg.chat.id, text: `✨ Rahmat! ${title} o'yinda ochildi. "Kiyimlar" bo'limidan kiyib oling.` }); } catch {}
+    return;
+  }
+  if (typeof msg.text !== 'string') return;
   const [cmd, payload] = msg.text.trim().split(/\s+/);
   const base = cmd.split('@')[0];
+  if (base === '/paysupport' || base === '/terms') {
+    try {
+      await api('sendMessage', {
+        chat_id: msg.chat.id,
+        text: "💳 To'lovlar bo'yicha yordam: muammo bo'lsa, shu yerga yozing — to'lov sanasi va nima sotib olganingizni ko'rsating. Raqamli kiyimlar faqat o'yin ichidagi bezak; noto'g'ri to'lov bo'lsa, Stars qaytariladi.",
+      });
+    } catch {}
+    return;
+  }
   if (base !== '/start' && base !== '/play') return;
   const room = /^[A-Z]{4}$/.test(payload || '') ? payload : '';
   const st = statsSource();
@@ -102,10 +150,10 @@ async function setup() {
   if (!me.ok) throw new Error('Token xato: ' + me.description);
   bot.username = me.result.username;
   console.log('[bot] @' + bot.username);
-  await api('setMyCommands', { commands: [{ command: 'start', description: "O'yinni ochish" }] });
+  await api('setMyCommands', { commands: [{ command: 'start', description: "O'yinni ochish" }, { command: 'paysupport', description: "To'lov bo'yicha yordam" }] });
   if (!APP_URL) return false;
   await api('setChatMenuButton', { menu_button: { type: 'web_app', text: "O'ynash", web_app: { url: gameUrl('') } } });
-  const r = await api('setWebhook', { url: APP_URL + bot.hookPath, secret_token: bot.secret, allowed_updates: ['message'] });
+  const r = await api('setWebhook', { url: APP_URL + bot.hookPath, secret_token: bot.secret, allowed_updates: ['message', 'pre_checkout_query'] });
   console.log('[bot] webhook:', r.ok ? 'OK' : r.description);
   return true;
 }
@@ -136,7 +184,7 @@ export async function startBot() {
   let offset = 0;
   for (;;) {
     try {
-      const r = await api('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] }, 65000);
+      const r = await api('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'pre_checkout_query'] }, 65000);
       if (!r.ok) { await sleep(5000); continue; }
       for (const u of r.result) {
         offset = u.update_id + 1;

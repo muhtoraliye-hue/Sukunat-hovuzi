@@ -13,7 +13,7 @@ function limbPivot(w, h, d, mat) {
 }
 
 // ---------- O'yinchi (+z tomonga qaraydi) ----------
-export function makePlayer(color) {
+export function makePlayer(color, hat) {
   const g = new THREE.Group();
   const cloth = M({ color, roughness: 0.75 });
   const skin = M({ color: 0xdcae86, roughness: 0.8 });
@@ -52,6 +52,7 @@ export function makePlayer(color) {
   }
   body.add(legL.piv, legR.piv, armL.piv, armR.piv);
   g.userData = { body, head, legL: legL.piv, legR: legR.piv, armL: armL.piv, armR: armR.piv, mats: [cloth, skin, pants, dark] };
+  if (hat) addHat(g, hat);
   return g;
 }
 
@@ -91,9 +92,11 @@ export function posePlayer(m, phase, spd, mode, t) {
 }
 
 // ---------- Monstr: ko'r, gorilladek bukchaygan, uzun qo'lli, ho'l qora teri ----------
-export function makeMonster() {
+// kind: 'blind' — ko'r (qizil ko'zlar), 'seer' — Ko'ruvchi (oqish teri, bitta katta ko'z, uzunroq)
+export function makeMonster(kind = 'blind') {
+  const seer = kind === 'seer';
   const g = new THREE.Group();
-  const skin = M({ color: 0x272622, roughness: 0.32, metalness: 0.12 });   // ho'l, yaltiroq teri
+  const skin = seer ? M({ color: 0x9c978a, roughness: 0.5, metalness: 0.05 }) : M({ color: 0x272622, roughness: 0.32, metalness: 0.12 });   // ho'l, yaltiroq teri
   const bone = M({ color: 0x45423a, roughness: 0.6 });
   const mouthM = M({ color: 0x3a0606, roughness: 0.9 });
   const toothM = M({ color: 0xe6dfc6, roughness: 0.3 });
@@ -149,10 +152,26 @@ export function makeMonster() {
   head.add(skull);
   // ko'zlar: qorong'ida qizil yonib turadi (lekin ko'rmaydi — faqat eshitadi)
   _redGlow ||= glowTexture('255,40,20');
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2a14, transparent: true, opacity: 1, fog: false });
-  const eyeGlowMat = new THREE.SpriteMaterial({ map: _redGlow, color: 0xff3018, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 1, fog: false });
+  _seerGlow ||= glowTexture('255,240,190');
+  const eyeMat = new THREE.MeshBasicMaterial({ color: seer ? 0xfff3b8 : 0xff2a14, transparent: true, opacity: 1, fog: false });
+  const eyeGlowMat = new THREE.SpriteMaterial({ map: seer ? _seerGlow : _redGlow, color: seer ? 0xfff0c0 : 0xff3018, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 1, fog: false });
   const eyeGlows = [];
-  for (const sx of [-1, 1]) {
+  if (seer) {
+    // Ko'ruvchi: peshonasida bitta katta ko'z
+    const pit = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), M({ color: 0x0c0c0a, roughness: 1 }));
+    pit.scale.set(1.2, 0.9, 0.5);
+    pit.position.set(0, 0.12, 0.27);
+    head.add(pit);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), eyeMat);
+    eye.position.set(0, 0.12, 0.3);
+    head.add(eye);
+    const gl = new THREE.Sprite(eyeGlowMat);
+    gl.position.set(0, 0.12, 0.36);
+    gl.scale.set(0.7, 0.7, 1);
+    head.add(gl);
+    eyeGlows.push(gl);
+  }
+  for (const sx of seer ? [] : [-1, 1]) {
     const pit = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), M({ color: 0x0c0c0a, roughness: 1 }));
     pit.scale.set(1.5, 0.6, 0.5);
     pit.position.set(sx * 0.1, 0.08, 0.27);
@@ -225,8 +244,133 @@ export function makeMonster() {
   FL.b = [-0.55, 0.5, 0]; FR.b = [-0.55, 0.5, Math.PI];
   HL.b = [-0.6, 1.1, Math.PI]; HR.b = [-0.6, 1.1, 0];
   body.add(FL.upper, FR.upper, HL.upper, HR.upper);
-  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8, eyeMat, eyeGlowMat, eyeGlows };
-  g.scale.setScalar(1.3);
+  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8, eyeMat, eyeGlowMat, eyeGlows, seer };
+  if (seer) g.scale.set(1.12, 1.5, 1.2);
+  else g.scale.setScalar(1.3);
+  return g;
+}
+
+// ---------- Kiyimlar (bosh kiyim / niqob) ----------
+export const HATS = {
+  none: { icon: '🙂', name: "Hech narsa" },
+  cap: { icon: '🧢', name: 'Kepka', ach: 'tut' },
+  helmet: { icon: '⛑', name: 'Kaska', ach: 'first' },
+  phones: { icon: '🎧', name: 'Quloqchin', ach: 'hide' },
+  gas: { icon: '😷', name: 'Gaz niqobi', ach: 'dry' },
+  tophat: { icon: '🎩', name: 'Shlyapa', ach: 'savior' },
+  bunny: { icon: '🐰', name: 'Quyon quloqlari', ach: 'lvl5' },
+  mask: { icon: '🎭', name: 'Niqob', ach: 'secret' },
+  crown: { icon: '👑', name: 'Toj', ach: 'final' },
+  skull: { icon: '💀', name: 'Bosh suyagi', ach: 'hunter' },
+  horns: { icon: '😈', name: 'Shayton shoxlari', stars: 25 },
+  halo: { icon: '😇', name: 'Nur halqasi', stars: 25 },
+};
+
+export function addHat(model, hat) {
+  const head = model.userData.head;
+  if (!head || !hat || hat === 'none' || !HATS[hat]) return null;
+  const g = new THREE.Group();
+  const mesh = (geo, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    g.add(m);
+    return m;
+  };
+  const dark = M({ color: 0x151515, roughness: 0.8 });
+  switch (hat) {
+    case 'cap': {
+      const c = M({ color: 0x2a4f9a, roughness: 0.8 });
+      mesh(new THREE.SphereGeometry(0.185, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), c, 0, 0.04, 0);
+      mesh(new THREE.BoxGeometry(0.26, 0.02, 0.16), c, 0, 0.05, 0.2);
+      break;
+    }
+    case 'helmet': {
+      const c = M({ color: 0xf2c230, roughness: 0.4 });
+      mesh(new THREE.SphereGeometry(0.2, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), c, 0, 0.04, 0);
+      mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.02, 18), c, 0, 0.05, 0.01);
+      mesh(new THREE.BoxGeometry(0.03, 0.05, 0.34), c, 0, 0.23, 0);
+      break;
+    }
+    case 'phones': {
+      const red = M({ color: 0xd23b2e, roughness: 0.5 });
+      const band = mesh(new THREE.TorusGeometry(0.19, 0.022, 6, 16, Math.PI), dark, 0, 0.02, 0);
+      band.rotation.y = Math.PI / 2;
+      for (const sx of [-1, 1]) {
+        const cup = mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.06, 12), red, sx * 0.19, 0, 0);
+        cup.rotation.z = Math.PI / 2;
+      }
+      break;
+    }
+    case 'gas': {
+      const c = M({ color: 0x3b4a35, roughness: 0.7 });
+      const sn = mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.12, 12), c, 0, -0.06, 0.18);
+      sn.rotation.x = Math.PI / 2;
+      for (const sx of [-1, 1]) {
+        const f = mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), dark, sx * 0.1, -0.09, 0.15);
+        f.rotation.set(Math.PI / 2, 0, sx * 0.6);
+      }
+      const glass = M({ color: 0x1d2a2a, roughness: 0.1, metalness: 0.6 });
+      for (const sx of [-1, 1]) mesh(new THREE.SphereGeometry(0.045, 10, 8), glass, sx * 0.065, 0.02, 0.15);
+      break;
+    }
+    case 'tophat': {
+      mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 16), dark, 0, 0.27, 0);
+      mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 18), dark, 0, 0.14, 0);
+      mesh(new THREE.CylinderGeometry(0.133, 0.133, 0.05, 16), M({ color: 0x9a1b1b }), 0, 0.17, 0);
+      break;
+    }
+    case 'bunny': {
+      const w = M({ color: 0xf2efe8, roughness: 0.8 });
+      const pink = M({ color: 0xf0a3b5, roughness: 0.8 });
+      for (const sx of [-1, 1]) {
+        const e = mesh(new THREE.SphereGeometry(0.05, 10, 8), w, sx * 0.08, 0.32, -0.02);
+        e.scale.set(1, 3.4, 0.6);
+        e.rotation.z = -sx * 0.18;
+        const inner = mesh(new THREE.SphereGeometry(0.03, 8, 6), pink, sx * 0.08, 0.32, 0.01);
+        inner.scale.set(1, 3.6, 0.4);
+        inner.rotation.z = -sx * 0.18;
+      }
+      break;
+    }
+    case 'mask':
+    case 'skull': {
+      const c = M({ color: hat === 'skull' ? 0xe8e0c8 : 0xf4f1ea, roughness: 0.5 });
+      const face = mesh(new THREE.SphereGeometry(0.18, 14, 10, -Math.PI / 2, Math.PI, 0, Math.PI * 0.75), c, 0, 0.0, 0.015);
+      face.scale.set(1, 1.05, 1);
+      for (const sx of [-1, 1]) mesh(new THREE.SphereGeometry(hat === 'skull' ? 0.045 : 0.03, 8, 6), dark, sx * 0.065, 0.02, 0.16);
+      if (hat === 'skull') mesh(new THREE.BoxGeometry(0.1, 0.02, 0.02), dark, 0, -0.08, 0.17);
+      else {
+        const red = M({ color: 0xb01c1c });
+        mesh(new THREE.BoxGeometry(0.07, 0.015, 0.02), red, 0, -0.07, 0.17);
+      }
+      break;
+    }
+    case 'crown': {
+      const gold = M({ color: 0xffc83a, metalness: 0.8, roughness: 0.25, emissive: 0x5a3c00, emissiveIntensity: 0.6 });
+      mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.08, 16, 1, true), gold, 0, 0.17, 0);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        mesh(new THREE.ConeGeometry(0.035, 0.09, 6), gold, Math.sin(a) * 0.16, 0.25, Math.cos(a) * 0.16);
+      }
+      break;
+    }
+    case 'horns': {
+      const red = M({ color: 0xa3161a, roughness: 0.35, emissive: 0x3a0000, emissiveIntensity: 0.5 });
+      for (const sx of [-1, 1]) {
+        const h = mesh(new THREE.ConeGeometry(0.045, 0.2, 10), red, sx * 0.11, 0.2, 0.03);
+        h.rotation.z = -sx * 0.45;
+      }
+      break;
+    }
+    case 'halo': {
+      const hm = new THREE.MeshBasicMaterial({ color: 0xffe9a0, fog: false });
+      const ring = mesh(new THREE.TorusGeometry(0.16, 0.022, 8, 28), hm, 0, 0.3, 0);
+      ring.rotation.x = Math.PI / 2;
+      break;
+    }
+  }
+  head.add(g);
+  model.userData.hat = g;
   return g;
 }
 
@@ -265,7 +409,7 @@ export function poseMonster(m, t, phase, spd, s) {
 }
 
 // ---------- Kalit ----------
-let _glow, _redGlow;
+let _glow, _redGlow, _seerGlow;
 export function makeKey() {
   _glow ||= glowTexture('255,190,70');
   const g = new THREE.Group();

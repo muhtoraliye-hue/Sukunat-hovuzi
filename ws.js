@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_MSG = 160 * 1024; // ratsiya ovozi uchun kattaroq
+const MAX_MSG = 256 * 1024; // ratsiya ovozi uchun kattaroq
 
 export function acceptUpgrade(req, socket, head, onConnection) {
   const key = req.headers['sec-websocket-key'];

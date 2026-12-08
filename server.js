@@ -44,6 +44,21 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify(liveStats()));
   }
+  if (p === '/invoice' && req.method === 'POST') {
+    // Telegram Stars: kiyim sotib olish uchun to'lov havolasi
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 2000) req.destroy(); });
+    req.on('end', async () => {
+      let link = null;
+      try {
+        const m = JSON.parse(body || '{}');
+        link = await bot.invoiceLink(String(m.item || ''), String(m.u || ''));
+      } catch {}
+      res.writeHead(link ? 200 : 400, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+      res.end(JSON.stringify(link ? { link } : { err: "To'lov hozir ishlamayapti" }));
+    });
+    return;
+  }
   if (p === '/config.json') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(JSON.stringify(publicConfig()));
@@ -121,7 +136,7 @@ function leaveRoom(c) {
 }
 
 function joinRoom(c, r) {
-  const err = r.addPlayer({ id: c.id, name: c.name, send: c.send });
+  const err = r.addPlayer({ id: c.id, name: c.name, send: c.send, cls: c.cls, hat: c.hat });
   if (err) return c.send({ t: 'err', msg: err });
   c.room = r;
 }
@@ -192,6 +207,13 @@ function handle(c, m) {
     case 'hello':
       c.name = cleanName(m.name);
       if (m.vid) c.vid = String(m.vid).slice(0, 40);
+      c.cls = m.cls;
+      c.hat = m.hat;
+      break;
+    case 'prof':
+      c.cls = m.cls;
+      c.hat = m.hat;
+      if (c.room) c.room.handle(c.id, m);
       break;
     case 'create':
       leaveRoom(c);

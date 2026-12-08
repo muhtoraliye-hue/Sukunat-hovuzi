@@ -36,6 +36,13 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 🔓 Qutqarish | Ushlangan o'yinchi qafasga tushadi (rangli nur uzoqdan ko'rinadi). Tirik do'st qafas yonida 1.2 soniya tursa — u qaytadi (2.5 s himoya bilan). Qutqarish shovqin chiqaradi! |
 | ✏️ Chat | O'yin ichida yozma chat (tez iboralar bilan). Ushlanganlar ham yozadi. Kompyuterda Enter |
 | 🟢 Online | Menyuda: hozir online, o'ynayotganlar, jami kirganlar va "sen ham kir!" xabarlari. Bot /start xabarida ham. Jami son bot profilining qisqa tavsifida saqlanadi (`👥 N kishi o'ynagan`) |
+| 👁 Ko'ruvchi | 4-bosqichdan: eshitmaydi, lekin fonarik nurini ko'radi (nur unga qaratilsa yoki 7 m ichida). Bitta katta ko'zi bor |
+| 😈 Monstr o'yinchi | Lobbida tanlanadi (2+ kishi): bittasi monstr bo'ladi. U ko'r — faqat tovush to'lqinlarini ko'radi, HUJUM tugmasi bilan otiladi. Chat va ratsiya faqat o'z jamoasiga |
+| 🎭 Rollar | 🩺 Medik (0.5 s da qutqaradi), 🔋 Elektrik (batareya 2x), 🧭 Skaut (kalitlar ustida nur), 🪨 Otuvchi (6 tosh, uzoqqa otadi) |
+| ⚡ Hodisalar | 2-bosqichdan har ~1-1.5 daqiqada: tok o'chishi, sirena, zilzila, suv toshqini |
+| 📚 O'rganish | Menyuda: 8 qadamli o'rgatuvchi bosqich (monstr ushlasa — qaytadan) |
+| 🎩 Kiyimlar | 9 ta yutuq bilan ochiladigan bosh kiyim/niqob + 2 ta Telegram Stars bilan (narxi `bot.js` dagi `SHOP` da). Yutuqlar Telegram bulutida saqlanadi |
+| ⚙️ Sozlamalar | Grafika (past/o'rta/yuqori), mikrofonni o'chirish, do'stlar ovozini o'chirish, o'yin ovozi |
 | 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
 
 ## Fayllar
@@ -49,7 +56,7 @@ Hamma fayl bitta papkada (telefondan GitHub'ga bir martada yuklash oson bo'lishi
 | `index.html`, `style.css`, `main.js` | Menyu, lobbi, Telegram integratsiyasi |
 | `game.js`, `models.js`, `textures.js` | 3D sahna (Three.js), o'yinchi, monstr, effektlar |
 | `audio.js`, `input.js`, `net.js`, `config.js` | Ovozlar, boshqaruv, aloqa, server manzili |
-| `voice.js` | Ratsiya: mikrofondan yozib, do'stlarga yuborish |
+| `voice.js`, `voice-worklet.js` | Ratsiya: mikrofondan yozib (alohida audio oqimida, o'yin qotmaydi), 22 kHz da do'stlarga yuborish |
 | `world.js`, `room.js` | Server ham, brauzer ham ishlatadi: xarita, sozlamalar, monstrlar AI |
 
 ## 1. Kompyuterda sinab ko'rish

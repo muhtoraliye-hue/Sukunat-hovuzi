@@ -126,13 +126,15 @@ export class LocalConn {
     switch (o.t) {
       case 'hello':
         this.name = o.name;
+        this.cls = o.cls;
+        this.hat = o.hat;
         break;
       case 'create':
       case 'quick':
         if (!this.joined) {
           this.joined = true;
           this.onmsg?.({ t: 'welcome', id: this.id });
-          this.room.addPlayer({ id: this.id, name: this.name, send: (m) => queueMicrotask(() => this.onmsg?.(m)) });
+          this.room.addPlayer({ id: this.id, name: this.name, cls: this.cls, hat: this.hat, send: (m) => queueMicrotask(() => this.onmsg?.(m)) });
         }
         break;
       case 'leave':

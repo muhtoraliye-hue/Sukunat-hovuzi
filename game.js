@@ -20,6 +20,32 @@ export const SIGNALS = [
 ];
 const NOISE_LEVEL = { splash: 1, hop: 0.55, wade: 0.5, climb: 0.45, land: 0.3, run: 0.18, click: 0.08 };
 const ACTIVE_MON = new Set([2, 3, 5, 7]); // ov, qidiruv, patrul, pistirma
+const HUNT_GRACE = 8; // monstr-o'yinchi shuncha soniya qimirlay olmaydi (odamlar tarqaladi)
+
+// Tik nur (yo'l ko'rsatkich, skaut belgisi, sirena) — qorong'ida uzoqdan ko'rinadi
+function makePillar(color, opacity = 0.3, r = 0.18, h = 30) {
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(r, r * 1.6, h, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+  );
+  m.position.y = h / 2 - 1;
+  const g = new THREE.Group();
+  g.add(m);
+  g.userData.mat = m.material;
+  return g;
+}
+
+// ---------- O'rganish (birinchi marta o'ynaganlar uchun) ----------
+const TUT_STEPS = [
+  { text: "👣 Yurish: ekranning chap tomonida barmog'ingizni suring (kompyuterda W A S D)" },
+  { text: "👀 Qarash: ekranning o'ng tomonini suring (kompyuterda sichqoncha)" },
+  { text: "🔦 Fonarik: 🔦 tugmasini bosib o'chiring, keyin qayta yoqing (F)" },
+  { text: "⬆️ Sakrash: nur ko'rsatgan platformaga sakrang (SAKRA / Space). Suvga tushmang!" },
+  { text: "🔑 Kalit: oltin kalitni oling — nur ko'rsatib turibdi" },
+  { text: "🫥 Yashirinish: kabinaga kiring — ichida monstr sizni sezmaydi" },
+  { text: "🪨 Tosh: tosh oting (🪨 / E) — monstr tovush tomonga yuguradi" },
+  { text: "🏁 Zo'r! Qolgan kalitlarni yig'ib, ochilgan eshikdan chiqing. Suvga tushsangiz — tezda CHIQ!" },
+];
 
 // Xarita mavzulari: devor, pol, suv rangi, chiroqlar
 const THEMES = {
@@ -107,11 +133,17 @@ function sample(buf, t) {
 }
 
 export class Game {
-  constructor({ renderer, conn, myId, start, input, sfx, hud, haptic, voice }) {
-    Object.assign(this, { renderer, conn, myId, input, sfx, hud, haptic, voice });
+  constructor({ renderer, conn, myId, start, input, sfx, hud, haptic, voice, gfx = 1, onAch = null }) {
+    Object.assign(this, { renderer, conn, myId, input, sfx, hud, haptic, voice, gfx, onAch });
     this.level = start.level || 1;
     this.diff = start.diff ?? 1;
+    this.mode = start.mode === 'hunt' ? 'hunt' : 'coop';
+    this.monId = start.mon || null;
+    this.isMon = this.mode === 'hunt' && this.monId === myId;
+    this.tut = !!start.tut;
     this.world = generateWorld(start.seed, this.level);
+    const self = start.players.find((p) => p.id === myId);
+    this.cls = self?.cls || 'medic';
     const n = this.world.platforms.length;
     this.collapsed = new Uint8Array(n);
     this.crack = new Float32Array(n);
@@ -129,6 +161,11 @@ export class Game {
     this.talkFail = false;
     this.cages = new Map();
     this.rescueProg = 0;
+    this.blackoutUntil = 0;
+    this.floodUntil = 0;
+    this.waterRise = 0;
+    this.splashed = false;
+    this.tutData = { light: 0, yaw: 0, thrown: false };
     this.doorOpen = false;
     this.doorT = 0;
     this.time = 0;
@@ -149,17 +186,31 @@ export class Game {
     const s = start.players.find((p) => p.id === myId) || start.players[0];
     this.me = {
       x: s.x, y: 0, z: s.z, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: -0.15, grounded: true, coyote: 0, jumpBuf: 0,
-      climb: null, stones: C.STONES, wadeT: 0, runT: 0, stepT: 0, sendT: 0, alive: true, escaped: false, dead: null,
+      climb: null, stones: this.cls === 'thrower' ? 6 : C.STONES, wadeT: 0, runT: 0, stepT: 0, sendT: 0, alive: !this.isMon, escaped: false, dead: null,
       bodyYaw: Math.PI, phase: 0, anim: 0, noise: 0, hs: 0, exitSent: false,
-      bat: 100, light: true, hidden: false, amulet: !!s.amulet,
+      bat: 100, light: !this.isMon, hidden: false, amulet: !!s.amulet, mon: this.isMon, lungeT: 0, lungeCd: 0, spd: 0,
     };
-    this.monsters = this.world.monsters.map((m) => {
-      const model = makeMonster();
+    let wm = this.world.monsters;
+    if (this.tut) wm = wm.slice(0, 1);
+    if (this.mode === 'hunt') wm = wm.slice(0, 1).map((m) => ({ ...m, kind: 'blind' }));
+    if (this.isMon) {
+      this.me.x = wm[0].x;
+      this.me.z = wm[0].z;
+      this.me.y = C.POOL_Y;
+      this.me.yaw = Math.PI / 2;
+      this.me.bodyYaw = -Math.PI / 2;
+    }
+    this.monsters = wm.map((m) => {
+      const model = makeMonster(m.kind);
       model.position.set(m.x, C.POOL_Y, m.z);
       model.rotation.y = -Math.PI / 2;
       this.scene.add(model);
-      return { model, buf: [], x: m.x, z: m.z, ry: -Math.PI / 2, s: 0, spd: 0, phase: Math.random() * 6, rippleT: 0, breathT: Math.random() * 3, blinkT: 2 + Math.random() * 4, eye: 0.15 };
+      return { model, kind: m.kind, buf: [], x: m.x, z: m.z, ry: -Math.PI / 2, s: 0, spd: 0, phase: Math.random() * 6, rippleT: 0, breathT: Math.random() * 3, blinkT: 2 + Math.random() * 4, eye: 0.15 };
     });
+    if (this.cls === 'scout' && !this.isMon) this.buildScout();
+    if (this.isMon) this.buildEcho();
+    if (this.tut) this.tutStart();
+    if (this.level >= 5 && this.mode === 'coop' && !this.tut) this.ach('lvl5');
     hud.setKeys(0, this.world.keys.length);
     hud.setStones(this.me.stones);
     hud.setBattery?.(100, true);
@@ -184,11 +235,20 @@ export class Game {
     const s = (this.scene = new THREE.Scene());
     s.background = new THREE.Color(FOG);
     const L = this.level;
-    s.fog = new THREE.Fog(FOG, 3, 30 - (L - 1));
-    this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 95);
+    s.fog = new THREE.Fog(FOG, 3, 30 - (L - 1) - (this.gfx === 0 ? 5 : 0));
+    this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, this.gfx === 0 ? 60 : 95);
     // Juda kuchsiz umumiy yorug'lik: shakllar zo'rg'a seziladi, qolgani — fonarik
     this.hemiBase = 0.28 - (L - 1) * 0.018;
     this.hemi = new THREE.HemisphereLight(0x8b97a3, 0x0c100c, this.hemiBase);
+    if (this.isMon) {
+      // monstr ko'r: dunyoni faqat "aks-sado" bilan xira ko'k ko'radi, tovushlar qizil to'lqin bo'lib chiqadi
+      this.hemiBase = 0.75;
+      this.hemi.color.setHex(0x4f6e9e);
+      this.hemi.groundColor.setHex(0x0b0f1a);
+      this.hemi.intensity = this.hemiBase;
+      s.background = new THREE.Color(0x02040a);
+      s.fog = new THREE.Fog(0x02040a, 2, 24);
+    }
     s.add(this.hemi);
     // O'z fonarigim (o'lganda ham kamerada yonib turadi)
     this.flash = makeFlash(0, 32);
@@ -326,6 +386,8 @@ export class Game {
       pcx, C.WATER_Y, pcz
     );
     this.water.renderOrder = 2;
+    this.waterMesh = this.water;
+    this.waterBaseY = C.WATER_Y;
 
     // Kalitlar va toshlar
     this.keyObjs = W.keys.map((k) => {
@@ -528,31 +590,143 @@ export class Game {
   }
 
   addPlayer(p) {
-    const model = makePlayer(p.color);
+    const model = makePlayer(p.color, p.hat);
     if (p.id !== this.myId) model.add(makeNameTag(p.name, p.color));
     model.position.set(p.x, 0, p.z);
     this.scene.add(model);
-    const pl = { id: p.id, name: p.name, color: p.color, model, buf: [], st: 0, a: 0, phase: 0, spd: 0, x: p.x, y: 0, z: p.z, ry: Math.PI, sink: 0, rippleT: 0, l: 1, ly: 0, lp: 0, h: 0 };
+    const pl = {
+      id: p.id, name: p.name, color: p.color, cls: p.cls, model, buf: [], st: p.id === this.monId && this.mode === 'hunt' ? 3 : 0, a: 0, phase: 0, spd: 0,
+      x: p.x, y: 0, z: p.z, ry: Math.PI, sink: 0, rippleT: 0, l: 1, ly: 0, lp: 0, h: 0, revealT: 0,
+    };
     if (p.id !== this.myId) {
-      // do'stning fonarigi: haqiqiy yorug'lik + ko'rinadigan nur
-      pl.flash = makeFlash(0, 26);
+      // do'stning fonarigi: ko'rinadigan nur (+ o'rta/yuqori grafikada haqiqiy yorug'lik)
       pl.beam = makeBeam(0.075);
-      this.scene.add(pl.flash, pl.flash.target, pl.beam);
+      this.scene.add(pl.beam);
+      if (this.gfx >= 1 && !this.isMon) {
+        pl.flash = makeFlash(0, 26);
+        this.scene.add(pl.flash, pl.flash.target);
+      }
     }
     this.players.set(p.id, pl);
   }
 
   removePlayer(pl) {
     this.scene.remove(pl.model);
-    if (pl.flash) this.scene.remove(pl.flash, pl.flash.target, pl.beam);
+    if (pl.beam) this.scene.remove(pl.beam);
+    if (pl.flash) this.scene.remove(pl.flash, pl.flash.target);
     this.players.delete(pl.id);
+  }
+
+  ach(id) {
+    if (this.onAch) try { this.onAch(id); } catch {}
+  }
+
+  // Skaut: kalitlar ustida nur (faqat o'zi ko'radi)
+  buildScout() {
+    this.scoutBeams = this.world.keys.map((k) => {
+      const b = makePillar(0xffc845, 0.16, 0.12);
+      b.position.set(k.x, 0, k.z);
+      this.scene.add(b);
+      return b;
+    });
+    const sk = this.world.secret.key;
+    this.scoutSilver = makePillar(0x9adfff, 0.14, 0.1);
+    this.scoutSilver.position.set(sk.x, 0, sk.z);
+    this.scene.add(this.scoutSilver);
+  }
+
+  // Monstr-o'yinchi: eshitilgan tovushlar qizil to'lqin bo'lib ko'rinadi
+  buildEcho() {
+    const geo = new THREE.RingGeometry(0.88, 1, 48);
+    geo.rotateX(-Math.PI / 2);
+    this.echoes = [];
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+      m.visible = false;
+      m.renderOrder = 5;
+      this.scene.add(m);
+      this.echoes.push({ m, t: 1, r: 1 });
+    }
+    this.echoI = 0;
+  }
+
+  echo(x, z, r) {
+    const e = this.echoes[this.echoI++ % this.echoes.length];
+    e.t = 0;
+    e.r = r;
+    e.m.position.set(x, C.WATER_Y + 0.05, z);
+    e.m.visible = true;
+  }
+
+  // ---------- O'rganish ----------
+  tutStart() {
+    this.tutI = 0;
+    this.tutBeam = makePillar(0x7dffb0, 0.35, 0.22);
+    this.tutBeam.visible = false;
+    this.scene.add(this.tutBeam);
+    this.tutFrom = { x: this.me.x, z: this.me.z };
+    this.tutShow();
+  }
+
+  tutShow() {
+    const st = TUT_STEPS[this.tutI];
+    this.hud.setTut?.(st ? st.text : null, this.tutI + 1, TUT_STEPS.length);
+  }
+
+  tutNext() {
+    if (!this.tut || this.tutI >= TUT_STEPS.length - 1) return;
+    this.tutI++;
+    this.sfx.chime();
+    this.haptic('success');
+    this.tutShow();
+  }
+
+  updateTut() {
+    if (!this.tut || !this.tutBeam) return;
+    const me = this.me, W = this.world, d = this.tutData;
+    let target = null, done = false;
+    const nearest = (list, ok) => {
+      let best = null, bd = 1e9;
+      list.forEach((o, i) => {
+        if (!ok(o, i)) return;
+        const dd = Math.hypot(o.x - me.x, o.z - me.z);
+        if (dd < bd) { bd = dd; best = o; }
+      });
+      return best;
+    };
+    switch (this.tutI) {
+      case 0: done = Math.hypot(me.x - this.tutFrom.x, me.z - this.tutFrom.z) > 4; break;
+      case 1: done = d.yaw > 1.6; break;
+      case 2: done = d.light >= 2 && me.light; break;
+      case 3:
+        target = nearest(W.platforms, (p, i) => !this.collapsed[i] && !p.cracked && p.r <= 1);
+        done = me.y > -0.05 && platformAt(W, me.x, me.z, this.collapsed, 0) >= 0;
+        break;
+      case 4:
+        target = nearest(W.keys, (k, i) => !this.keyTaken[i]);
+        done = this.keysTaken >= 1;
+        break;
+      case 5:
+        target = nearest(W.cabins, () => true);
+        done = me.hidden;
+        break;
+      case 6: done = d.thrown; break;
+      default:
+        target = this.doorOpen ? { x: 0, z: C.Z_END + 1 } : nearest(W.keys, (k, i) => !this.keyTaken[i]);
+    }
+    this.tutBeam.visible = !!target;
+    if (target) {
+      this.tutBeam.position.set(target.x, 0, target.z);
+      this.tutBeam.userData.mat.opacity = 0.28 + Math.sin(this.time * 4) * 0.1;
+    }
+    if (done) this.tutNext();
   }
 
   refreshPlayers() {
     this.hud.setPlayers(
       [...this.players.values()].map((p) => ({
         name: p.name, color: p.color, me: p.id === this.myId,
-        status: p.id === this.myId ? (this.me.alive ? 0 : this.me.escaped ? 2 : 1) : p.st,
+        status: p.id === this.myId ? (this.isMon ? 3 : this.me.alive ? 0 : this.me.escaped ? 2 : 1) : p.st,
       }))
     );
   }
@@ -635,14 +809,22 @@ export class Game {
           this.haptic('error');
           this.hud.flash('red');
           const friends = [...this.players.values()].some((p) => p.id !== this.myId && p.st === 0);
-          this.hud.banner('USHLANDINGIZ', friends ? "Siz qafasdasiz. Do'stlaringiz qafasga yetib kelsa — qutqaradi!" : "Ular ko'r edi... lekin siz shovqin qildingiz", 'dead');
+          const monName = this.mode === 'hunt' ? this.players.get(this.monId)?.name : null;
+          this.hud.banner('USHLANDINGIZ', friends ? "Siz qafasdasiz. Do'stlaringiz qafasga yetib kelsa — qutqaradi!" : monName ? `${monName} sizni topdi...` : "Ular ko'r edi... lekin siz shovqin qildingiz", 'dead');
           this.hud.setClimb(false);
           this.shake = 1.3;
         } else if (pl) {
           pl.st = 1;
           this.sfx.screech(clamp(1 - this.dist(pl.x, pl.z) / 50, 0.15, 0.8), this.pan(pl.x, pl.z));
-          this.hud.toast(me.alive ? `💀 ${pl.name} ushlandi! Rangli nurga borib qutqaring 🔓` : `💀 ${pl.name} ushlandi!`, 'danger');
-          this.haptic('warning');
+          if (this.isMon) {
+            this.hud.toast(`😈 ${pl.name}ni ushladingiz!`, 'good');
+            this.sfx.caught();
+            this.haptic('success');
+            this.shake = 0.6;
+          } else {
+            this.hud.toast(me.alive ? `💀 ${pl.name} ushlandi! Rangli nurga borib qutqaring 🔓` : `💀 ${pl.name} ushlandi!`, 'danger');
+            this.haptic('warning');
+          }
           if (this.spectate === e.id) this.spectate = null;
         }
         if (e.cx !== undefined) this.addCage(e.id, e.cx, e.cz);
@@ -659,6 +841,10 @@ export class Game {
           this.hud.flash('white');
           this.hud.banner('QOCHIB QUTULDINGIZ!', "Endi do'stlaringizni kuzating", 'win');
           setTimeout(() => this.hud.banner(null), 3000);
+          if (!this.tut) {
+            this.ach('first');
+            if (!this.splashed) this.ach('dry');
+          }
         } else if (pl) {
           pl.st = 2;
           this.hud.toast(`🚪 ${pl.name} qochib qutuldi!`, 'good');
@@ -770,6 +956,7 @@ export class Game {
         this.haptic('heavy');
         const who = e.id === this.myId ? 'Siz' : e.name;
         this.hud.toast(`🔓 ${who} yashirin xonani ochdi!`, 'good');
+        if (e.id === this.myId) this.ach('secret');
         if (e.id === this.myId) {
           this.hud.banner('YASHIRIN XONA', "Ichkariga chiqing: batareya, tosh va tumor 🧿", 'win');
           setTimeout(() => this.hud.banner(null), 2600);
@@ -807,15 +994,18 @@ export class Game {
           me.vx = me.vy = me.vz = 0;
           me.climb = null;
           me.grounded = true;
-          me.amulet = false;
-          this.hud.setAmulet?.(false);
+          if (!e.tut) {
+            me.amulet = false;
+            this.hud.setAmulet?.(false);
+          }
           this.hud.setClimb(false);
           this.hud.flash('white');
           this.sfx.screech(1, 0);
           this.sfx.chime();
           this.haptic('heavy');
           this.shake = 1;
-          this.hud.banner('🧿 TUMOR QUTQARDI', "Siz boshlanish joyiga qaytdingiz. Endi tumor yo'q!", 'win');
+          if (e.tut) this.hud.banner('MONSTR USHLADI!', "O'rganishda qaytadan boshlaysiz. Haqiqiy o'yinda bu oxiri bo'lardi!", 'dead');
+          else this.hud.banner('🧿 TUMOR QUTQARDI', "Siz boshlanish joyiga qaytdingiz. Endi tumor yo'q!", 'win');
           setTimeout(() => this.hud.banner(null), 2600);
         } else this.hud.toast(`🧿 ${e.name}ni tumor qutqardi!`, 'good');
         break;
@@ -844,8 +1034,43 @@ export class Game {
           this.hud.toast(`🎉 ${by} ${e.name}ni qutqardi!`, 'good');
           if (e.by === this.myId) this.haptic('success');
         }
-        if (e.by === this.myId) this.rescueProg = 0;
+        if (e.by === this.myId) {
+          this.rescueProg = 0;
+          this.ach('savior');
+        }
         this.refreshPlayers();
+        break;
+      }
+      case 'seen': {
+        // Ko'ruvchi fonarik nurini ko'rdi
+        const mo = this.monsters[e.m];
+        if (e.id === this.myId) {
+          this.hud.toast("👁 KO'RUVCHI sizni ko'rdi! Fonarikni o'chiring!", 'danger');
+          this.sfx.screech(0.8, mo ? this.pan(mo.x, mo.z) : 0);
+          this.haptic('error');
+          this.shake = Math.max(this.shake, 0.3);
+        } else if (me.alive && mo && this.dist(mo.x, mo.z) < 30) this.hud.toast(`👁 Ko'ruvchi ${e.name}ni ko'rdi!`, 'danger');
+        break;
+      }
+      case 'event':
+        this.onWorldEvent(e);
+        break;
+      case 'heard': {
+        // faqat monstr-o'yinchiga: tovush to'lqini va shovqin qilgan odam bir lahzaga ko'rinadi
+        if (!this.isMon) break;
+        const big = e.k === 'splash' || e.k === 'door' || e.k === 'siren' || e.k === 'collapse' || e.k === 'gate';
+        this.echo(e.x, e.z, big ? 9 : e.k === 'stone' || e.k === 'stoneDry' ? 5 : 3.5);
+        if (big) setTimeout(() => this.running && this.echo(e.x, e.z, 14), 220);
+        let pl = e.id && this.players.get(e.id);
+        if (!pl) {
+          let bd = 3;
+          for (const q of this.players.values()) {
+            const d = Math.hypot(q.x - e.x, q.z - e.z);
+            if (q.st === 0 && d < bd) { bd = d; pl = q; }
+          }
+        }
+        if (pl && pl.st === 0) pl.revealT = big ? 2.2 : 1.4;
+        this.sfx.thud(clamp(0.9 - this.dist(e.x, e.z) / 60, 0.15, 0.8), this.pan(e.x, e.z));
         break;
       }
       case 'left': {
@@ -1038,11 +1263,46 @@ export class Game {
       if (me.alive && id !== this.myId && me.y > -0.2 && Math.hypot(me.x - c.x, me.z - c.z) < 1.7) near = id;
     }
     if (near) {
-      this.rescueProg = Math.min(1, this.rescueProg + dt / 1.2);
+      this.rescueProg = Math.min(1, this.rescueProg + dt / (this.cls === 'medic' ? 0.5 : 1.2));
       this.hud.setRescue?.(this.rescueProg, this.players.get(near)?.name || '');
     } else {
       this.rescueProg = 0;
       this.hud.setRescue?.(-1);
+    }
+  }
+
+  // Tasodifiy hodisalar
+  onWorldEvent(e) {
+    const T = this.time;
+    switch (e.k) {
+      case 'blackout':
+        this.blackoutUntil = T + e.d;
+        this.sfx.buzz();
+        this.hud.toast("⚡ TOK O'CHDI! Fonariklar zo'rg'a yonadi...", 'danger');
+        this.haptic('warning');
+        break;
+      case 'flood':
+        this.floodUntil = T + e.d;
+        this.sfx.rush();
+        this.hud.toast("🌊 SUV KO'TARILDI! Har bir chayqalish uzoqqa eshitiladi", 'danger');
+        break;
+      case 'siren': {
+        const b = makePillar(0xff2a1a, 0.45, 0.3);
+        b.position.set(e.x, 0, e.z);
+        this.scene.add(b);
+        this.sirenBeam && this.scene.remove(this.sirenBeam);
+        this.sirenBeam = b;
+        this.sirenUntil = T + (e.d || 6);
+        this.sfx.siren(clamp(1 - this.dist(e.x, e.z) / 90, 0.3, 0.9), this.pan(e.x, e.z));
+        this.hud.toast(this.isMon ? '📢 Sirena! Qizil nurga yuguring' : "📢 SIRENA! Monstrlar ovozga yugurdi — fursatdan foydalaning!", 'danger');
+        break;
+      }
+      case 'quake':
+        this.shake = Math.max(this.shake, e.d || 3);
+        this.sfx.rumble(e.d || 3);
+        this.haptic('heavy');
+        this.hud.toast("🌋 ZILZILA! Yoriq platformalardan tushing!", 'danger');
+        break;
     }
   }
 
@@ -1090,19 +1350,29 @@ export class Game {
   // ================= FONARIK =================
   updateFlash(dt) {
     const me = this.me, f = this.flash, cam = this.camera, inp = this.input;
+    if (this.isMon) {
+      // monstr ko'r — fonarik yo'q
+      inp.consume('light');
+      f.intensity = 0;
+      this.myBeam.visible = false;
+      return;
+    }
     if (inp.consume('light') && me.alive) {
       if (me.bat <= 0) this.hud.toast("🔋 Batareya tugagan — platformalarda batareya qidiring", '');
       else {
         me.light = !me.light;
+        this.tutData.light++;
         this.sfx.flashClick?.();
         this.makeNoise('click');
       }
     }
     const d = new THREE.Vector3();
     cam.getWorldDirection(d);
+    const elec = this.cls === 'elec';
+    const black = this.blackoutFactor();
     if (!me.alive) {
       // tomoshabin: kamera bilan birga doim yonadi
-      f.intensity = FLASH_I * 0.9;
+      f.intensity = FLASH_I * 0.9 * Math.max(0.35, black);
       f.position.copy(cam.position);
       f.target.position.copy(cam.position).addScaledVector(d, 10);
       this.myBeam.visible = false;
@@ -1111,7 +1381,7 @@ export class Game {
     }
     let on = me.light && me.bat > 0;
     if (on) {
-      me.bat = Math.max(0, me.bat - dt * (0.55 + this.level * 0.03));
+      me.bat = Math.max(0, me.bat - dt * (0.55 + this.level * 0.03) * (elec ? 0.5 : 1));
       if (me.bat <= 0) {
         me.light = on = false;
         this.sfx.flashClick?.();
@@ -1128,7 +1398,8 @@ export class Game {
         k *= 0.12;
       }
     }
-    f.intensity = on ? FLASH_I * k : 0;
+    f.intensity = on ? FLASH_I * k * (elec ? 1.25 : 1) * black : 0;
+    f.distance = elec ? 40 : 32;
     const right = new THREE.Vector3(Math.cos(me.yaw), 0, -Math.sin(me.yaw));
     const fp = this.camMode === 'fp' || me.hidden;
     f.position.set(me.x, me.y + 1.45, me.z).addScaledVector(right, fp ? 0.22 : 0.3);
@@ -1138,20 +1409,35 @@ export class Game {
     if (b.visible) {
       b.position.copy(f.position);
       b.rotation.set(-me.pitch, me.yaw + Math.PI, 0, 'YXZ');
-      b.material.opacity = 0.035 * k;
+      b.material.opacity = 0.035 * k * black;
     }
     this.hud.setBattery?.(me.bat, on);
+  }
+
+  // Tok o'chganda fonariklar zo'rg'a yonadi va chirsillaydi
+  blackoutFactor() {
+    if (this.time >= this.blackoutUntil) return 1;
+    const left = this.blackoutUntil - this.time;
+    if (left < 1.2) return 0.12 + (1 - left / 1.2) * 0.88;
+    return Math.random() < 0.06 ? 0.5 : 0.1;
   }
 
   // ================= RATSIYA =================
   updateTalk() {
     const v = this.voice, inp = this.input;
-    if (!v || !this.conn.online) return; // yolg'iz o'yinda ratsiya kerak emas
+    if (!v || !this.conn.online || this.isMon) return;
     if (!inp.talk) {
       this.talkLock = false;
       this.talkFail = false;
     }
-    if (inp.talk && !this.talkLock && !this.talkFail && !v.recording && !v.busy) {
+    if (!v.enabled) {
+      if (inp.talk && !this.talkLock) {
+        this.talkLock = true;
+        this.hud.toast("🎙 Mikrofon sozlamalarda o'chirilgan", '');
+      }
+      return;
+    }
+    if (inp.talk && !this.talkLock && !this.talkFail && !v.recording && !v.busy && !this.talkSending) {
       v.start().catch(() => {
         this.talkFail = true;
         this.hud.toast("🎙 Mikrofonga ruxsat berilmadi", 'danger');
@@ -1162,16 +1448,21 @@ export class Game {
     this.hud.setTalk?.(true, Math.max(0, TALK_MAX - el));
     if (!inp.talk || el >= TALK_MAX) {
       if (el >= TALK_MAX) this.talkLock = true;
-      const data = v.stop();
       this.hud.setTalk?.(false);
-      if (data) {
-        this.conn.send({ t: 'voice', data, r: 16000 });
-        if (this.me.alive && !this.me.hidden) this.me.noise = Math.max(this.me.noise, 0.4);
-      } else this.hud.toast('🎙 Juda qisqa — tugmani bosib turib gapiring', '');
+      this.talkSending = true;
+      v.stop()
+        .then((data) => {
+          this.talkSending = false;
+          if (!this.running) return;
+          if (data) {
+            this.conn.send({ t: 'voice', data, r: 22050 });
+            if (this.me.alive && !this.me.hidden) this.me.noise = Math.max(this.me.noise, 0.4);
+          } else this.hud.toast('🎙 Juda qisqa — tugmani bosib turib gapiring', '');
+        })
+        .catch(() => { this.talkSending = false; });
     }
   }
 
-  // ================= O'YINCHI =================
   makeNoise(k) {
     const me = this.me;
     this.conn.send({ t: 'n', k, x: r2(me.x), z: r2(me.z) });
@@ -1180,6 +1471,7 @@ export class Game {
 
   onSplash() {
     const me = this.me;
+    this.splashed = true;
     this.makeNoise('splash');
     this.sfx.splash(1, 0, true);
     this.ripple(me.x, me.z, 2.4, 1.6);
@@ -1218,6 +1510,7 @@ export class Game {
     const look = inp.consumeLook();
     me.yaw -= look.dx;
     me.pitch = clamp(me.pitch - look.dy, -1.25, 0.95);
+    this.tutData.yaw += Math.abs(look.dx);
     if (inp.consume('throw')) this.throwStone();
     inp.consume('next');
     if (me.climb) {
@@ -1327,12 +1620,14 @@ export class Game {
       if (hidden) {
         this.haptic('light');
         this.hud.toast('🫥 Yashirindingiz — monstrlar sizni sezmaydi', 'good');
+        if (!this.tut) this.ach('hide');
       }
     }
     let edge = false;
-    if (me.alive && !hidden && !me.climb && me.y > -0.1 && (this.level >= 3 || this.diff === 2) && this.edgeDist(me.x, me.z) < 0.6) {
+    if (me.alive && !hidden && !me.climb && me.y > -0.1 && this.edgeDist(me.x, me.z) < 0.6) {
+      const always = this.level >= 3 || this.diff === 2 || this.mode === 'hunt';
       for (const mo of this.monsters) {
-        if (ACTIVE_MON.has(mo.s) && Math.hypot(mo.x - me.x, mo.z - me.z) < 4.5) { edge = true; break; }
+        if ((always || mo.kind === 'seer') && ACTIVE_MON.has(mo.s) && Math.hypot(mo.x - me.x, mo.z - me.z) < 4.5) { edge = true; break; }
       }
     }
     if (edge !== this.edgeOn) {
@@ -1414,7 +1709,9 @@ export class Game {
     const d = new THREE.Vector3();
     this.camera.getWorldDirection(d);
     const o = [r2(me.x + d.x * 0.5), r2(me.y + 1.5), r2(me.z + d.z * 0.5)];
-    const v = [r2(d.x * 13), r2(d.y * 13 + 4), r2(d.z * 13)];
+    const sp = this.cls === 'thrower' ? 16 : 13;
+    const v = [r2(d.x * sp), r2(d.y * sp + 4), r2(d.z * sp)];
+    this.tutData.thrown = true;
     this.spawnStone(o, v);
     this.conn.send({ t: 'throw', o, v });
     this.sfx.jump();
@@ -1425,6 +1722,59 @@ export class Game {
     mesh.position.set(o[0], o[1], o[2]);
     this.scene.add(mesh);
     this.stones.push({ mesh, v: new THREE.Vector3(v[0], v[1], v[2]), t: 0 });
+  }
+
+  // ================= MONSTR-O'YINCHI =================
+  stepMon(dt) {
+    const me = this.me, W = this.world, inp = this.input;
+    const look = inp.consumeLook();
+    me.yaw -= look.dx;
+    me.pitch = clamp(me.pitch - look.dy, -1.0, 0.7);
+    inp.consume('throw');
+    inp.consume('next');
+    const lunge = inp.consume('jump');
+    me.lungeT -= dt;
+    me.lungeCd -= dt;
+    const grace = HUNT_GRACE - this.time;
+    if (grace > 0) {
+      this.hud.setMonGrace?.(Math.ceil(grace));
+      me.vx = me.vz = me.spd = 0;
+      return;
+    }
+    this.hud.setMonGrace?.(0);
+    if (lunge && me.lungeCd <= 0) {
+      me.lungeT = 0.5;
+      me.lungeCd = 3;
+      this.sfx.screech(0.5, 0);
+      this.haptic('medium');
+    }
+    this.hud.setLunge?.(Math.max(0, me.lungeCd));
+    const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw), rx = Math.cos(me.yaw), rz = -Math.sin(me.yaw);
+    let mx = inp.move.x, my = inp.move.y;
+    let mag = Math.hypot(mx, my);
+    if (mag > 1) { mx /= mag; my /= mag; mag = 1; }
+    let dx = fx * my + rx * mx, dz = fz * my + rz * mx;
+    const dl = Math.hypot(dx, dz);
+    if (dl > 0.001) { dx /= dl; dz /= dl; }
+    let speed = mag < 0.05 ? 0 : inp.walk || mag < 0.62 ? 5 : 10.5;
+    if (me.lungeT > 0) {
+      speed = 16;
+      if (dl < 0.001) { dx = fx; dz = fz; }
+    }
+    const k = Math.min(1, 8 * dt);
+    me.vx += (dx * speed - me.vx) * k;
+    me.vz += (dz * speed - me.vz) * k;
+    const [nx, nz] = collideXZ(W, me.x + me.vx * dt, me.z + me.vz * dt, C.MON_R, this.collapsed, true);
+    me.x = nx;
+    me.z = nz;
+    me.y = C.POOL_Y;
+    me.spd = Math.hypot(me.vx, me.vz);
+    if (me.spd > 0.3) me.bodyYaw = lerpAng(me.bodyYaw, Math.atan2(me.vx, me.vz), Math.min(1, dt * 10));
+    me.wadeT -= dt * Math.min(1, me.spd / 4);
+    if (me.spd > 1 && me.wadeT <= 0) {
+      me.wadeT = 0.5;
+      this.sfx.wade(0.3);
+    }
   }
 
   // ================= TOMOSHABIN =================
@@ -1456,7 +1806,7 @@ export class Game {
 
   focus() {
     const me = this.me;
-    if (me.alive || me.dead) return me;
+    if (me.alive || me.dead || this.isMon) return me;
     const p = this.spectate && this.players.get(this.spectate);
     return p || me;
   }
@@ -1481,9 +1831,16 @@ export class Game {
     if (this.input.consume('cam')) this.camMode = this.camMode === 'tp' ? 'fp' : 'tp';
     const sk = this.input.consumeSig();
     if (sk >= 0) this.sendSignal(sk);
-    if (me.alive) this.stepMe(dt);
+    if (this.isMon) this.stepMon(dt);
+    else if (me.alive) this.stepMe(dt);
     else this.stepSpectator(dt);
-    if (me.alive) {
+    if (this.isMon) {
+      me.sendT -= dt;
+      if (me.sendT <= 0) {
+        me.sendT = 1 / 15;
+        this.conn.send({ t: 'st', x: r2(me.x), z: r2(me.z), r: r2(me.bodyYaw), sp: r2(me.spd) });
+      }
+    } else if (me.alive) {
       me.sendT -= dt;
       if (me.sendT <= 0) {
         me.sendT = 1 / 15;
@@ -1493,9 +1850,10 @@ export class Game {
         });
       }
     }
-    this.updateHide();
+    if (!this.isMon) this.updateHide();
     this.updateTalk();
     this.updateCages(dt);
+    this.updateTut();
     me.noise = Math.max(0, me.noise - dt * 0.7);
     this.hud.setNoise(me.alive ? me.noise : 0);
     this.updatePlayers(now, dt);
@@ -1532,19 +1890,26 @@ export class Game {
         y -= pl.sink * 0.9;
         m.visible = pl.sink < 2.2;
       } else m.visible = pl.st === 0;
+      // monstr-o'yinchi odamlarni ko'rmaydi: faqat shovqin qilganda bir lahzaga
+      if (this.isMon) {
+        pl.revealT -= dt;
+        m.visible = pl.st === 0 && pl.revealT > 0;
+      }
       m.position.set(pl.x, y, pl.z);
       m.rotation.y = pl.ry;
       posePlayer(m, pl.phase, pl.spd, pl.st === 1 ? 5 : pl.a, this.time);
       // do'stning fonarigi
-      const lit = pl.st === 0 && !!pl.l;
-      pl.flash.intensity = lit ? FLASH_I * 0.75 : 0;
+      const lit = pl.st === 0 && !!pl.l && !this.isMon;
+      if (pl.flash) pl.flash.intensity = lit ? FLASH_I * 0.75 * (pl.cls === 'elec' ? 1.25 : 1) * this.blackoutFactor() : 0;
       pl.beam.visible = lit;
-      if (lit) {
+      if (lit && pl.flash) {
         const cp = Math.cos(pl.lp);
         const fx = -Math.sin(pl.ly) * cp, fy = Math.sin(pl.lp), fz = -Math.cos(pl.ly) * cp;
         pl.flash.position.set(pl.x + Math.cos(pl.ly) * 0.25, y + 1.45, pl.z - Math.sin(pl.ly) * 0.25);
         pl.flash.target.position.set(pl.flash.position.x + fx * 10, pl.flash.position.y + fy * 10, pl.flash.position.z + fz * 10);
-        pl.beam.position.copy(pl.flash.position);
+      }
+      if (lit) {
+        pl.beam.position.set(pl.x + Math.cos(pl.ly) * 0.25, y + 1.45, pl.z - Math.sin(pl.ly) * 0.25);
         pl.beam.rotation.set(-pl.lp, pl.ly + Math.PI, 0, 'YXZ');
       }
       if (pl.st === 0 && pl.y < C.WATER_Y && pl.spd > 0.5) {
@@ -1558,7 +1923,11 @@ export class Game {
     const rt = now - INTERP;
     for (const mo of this.monsters) {
       const s = sample(mo.buf, rt);
-      if (s) {
+      if (this.isMon && mo === this.monsters[0]) {
+        // o'zim boshqarayotgan monstr — darhol, kutmasdan
+        mo.x = this.me.x; mo.z = this.me.z; mo.ry = this.me.bodyYaw; mo.spd = this.me.spd;
+        mo.s = s && s.s === 6 ? 6 : this.me.spd > 7 ? 2 : 5;
+      } else if (s) {
         mo.x = s.x; mo.z = s.z; mo.ry = s.ry; mo.s = s.s; mo.spd = s.spd;
       }
       mo.phase += dt * (mo.spd * 1.35 + 0.15);
@@ -1573,6 +1942,12 @@ export class Game {
       if (mo.blinkT < -0.13) mo.blinkT = 2.5 + Math.random() * 4;
       const ev = mo.blinkT < 0 ? 0 : mo.eye;
       if (u.eyeMat) {
+        if (u.seer) {
+          // Ko'ruvchi: ko'rganda ko'zi qizg'ish yonadi
+          const hot = mo.s === 1 || mo.s === 2;
+          u.eyeMat.color.setHex(hot ? 0xff6a2a : 0xfff3b8);
+          u.eyeGlowMat.color.setHex(hot ? 0xff7a40 : 0xfff0c0);
+        }
         u.eyeMat.opacity = ev;
         u.eyeGlowMat.opacity = ev;
         const gs = 0.3 + ev * 0.25 + (mo.s === 2 ? Math.sin(this.time * 20) * 0.04 : 0);
@@ -1585,7 +1960,7 @@ export class Game {
         const sleep = mo.s === 0;
         mo.breathT = (fast ? 1.15 : sleep ? 3.4 : 2.4) * (0.85 + Math.random() * 0.3);
         const d = this.dist(mo.x, mo.z);
-        if (d < 26 && mo.s !== 6 && mo.s !== 7) this.sfx.breath(Math.pow(1 - d / 26, 1.6), this.pan(mo.x, mo.z), fast ? 2 : sleep ? 0 : 1);
+        if (d < 26 && mo.s !== 6 && mo.s !== 7 && !(this.isMon && mo === this.monsters[0])) this.sfx.breath(Math.pow(1 - d / 26, 1.6), this.pan(mo.x, mo.z), fast ? 2 : sleep ? 0 : 1);
       }
       if (mo.spd > 0.6) {
         mo.rippleT -= dt * mo.spd;
@@ -1622,13 +1997,14 @@ export class Game {
       this.lightMats[0].opacity = 0.45 + Math.sin(t * 3) * 0.15;
       this.lightMats[1].opacity = 0.12 + Math.sin(t * 1.7) * 0.04;
     }
-    // o'lik chiroqlar: ba'zan bir lahzaga yonib, zalni ko'rsatib o'chadi
-    if (!(this.flickerT > 0) && Math.random() < dt * 0.07) this.flickerT = 0.1 + Math.random() * 0.3;
+    // o'lik chiroqlar: ba'zan bir lahzaga yonib, zalni ko'rsatib o'chadi (tok o'chganda — yo'q)
+    const dark = t < this.blackoutUntil;
+    if (!dark && !(this.flickerT > 0) && Math.random() < dt * 0.07) this.flickerT = 0.1 + Math.random() * 0.3;
     if (this.flickerT > 0) {
       this.flickerT -= dt;
       const on = Math.random() < 0.5;
       this.lampMesh.material.color.setHex(on ? 0xfff6da : 0x1a1a16);
-      this.hemi.intensity = this.hemiBase * (on ? 4.5 : 1);
+      this.hemi.intensity = this.hemiBase * (on ? (this.isMon ? 1.3 : 4.5) : 1);
       if (this.flickerT <= 0) {
         this.lampMesh.material.color.setHex(0x1a1a16);
         this.hemi.intensity = this.hemiBase;
@@ -1654,7 +2030,34 @@ export class Game {
       const e = this.gateT * this.gateT * (3 - 2 * this.gateT);
       this.gate.position.y = C.POOL_Y - e * 4.7;
     }
-    this.secretLight.intensity = (this.secretOpen ? 5 : 1.2) * (0.85 + Math.sin(t * 7) * 0.05 + (Math.random() < 0.03 ? -0.4 : 0));
+    this.secretLight.intensity = this.gfx === 0 || this.isMon ? 0 : (this.secretOpen ? 5 : 1.2) * (0.85 + Math.sin(t * 7) * 0.05 + (Math.random() < 0.03 ? -0.4 : 0));
+    if (!(this.flickerT > 0)) this.hemi.intensity = this.hemiBase * (dark && !this.isMon ? 0.4 : 1);
+    // suv toshqini: suv sathi ko'tarilib, keyin tushadi
+    const rise = t < this.floodUntil ? 0.24 : 0;
+    this.waterRise += (rise - this.waterRise) * Math.min(1, dt * 0.8);
+    if (this.waterMesh) this.waterMesh.position.y = this.waterBaseY + this.waterRise;
+    // sirena nuri
+    if (this.sirenBeam) {
+      const left = this.sirenUntil - t;
+      this.sirenBeam.userData.mat.opacity = Math.max(0, Math.min(1, left)) * (0.35 + Math.sin(t * 9) * 0.15);
+      if (left <= 0) { this.scene.remove(this.sirenBeam); this.sirenBeam = null; }
+    }
+    // skaut nurlari
+    if (this.scoutBeams) {
+      this.scoutBeams.forEach((b, i) => { b.visible = !this.keyTaken[i]; });
+      this.scoutSilver.visible = !this.silverOwner && !this.secretOpen;
+    }
+    // monstr-o'yinchi: tovush to'lqinlari
+    if (this.echoes) {
+      for (const e of this.echoes) {
+        if (e.t >= 1) continue;
+        e.t += dt / 1.3;
+        const k = Math.min(1, e.t);
+        e.m.scale.setScalar(0.3 + k * e.r);
+        e.m.material.opacity = (1 - k) * 0.9;
+        if (e.t >= 1) e.m.visible = false;
+      }
+    }
   }
 
   updateEffects(dt) {
@@ -1743,7 +2146,7 @@ export class Game {
   updateDanger(dt) {
     const f = this.focus();
     let danger = 0;
-    for (const mo of this.monsters) {
+    for (const mo of this.isMon ? [] : this.monsters) {
       const d = Math.hypot(mo.x - f.x, mo.z - f.z);
       const active = mo.s === 0 || mo.s === 4 ? 0.4 : 1;
       danger = Math.max(danger, clamp(1 - (d - 2.5) / 16, 0, 1) * active);
@@ -1767,7 +2170,21 @@ export class Game {
     const me = this.me, cam = this.camera;
     const cp = Math.cos(me.pitch);
     let dx = -Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = -Math.cos(me.yaw) * cp;
-    if (me.dead) {
+    if (this.isMon) {
+      const ey = C.POOL_Y + 2.1;
+      if (this.camMode === 'fp') {
+        cam.position.set(me.x - dx * 0.2, ey, me.z - dz * 0.2);
+        cam.lookAt(me.x + dx, ey + dy, me.z + dz);
+      } else {
+        let cx = me.x - dx * 4.8, cy = ey - dy * 4.8 + 1.0, cz = me.z - dz * 4.8;
+        cz = clamp(cz, C.Z_END + 0.3, C.Z_START - 0.3);
+        const inTunnel = Math.abs(cz - this.world.lair.z) < C.TUNNEL_HALF - 0.4;
+        cx = clamp(cx, -this.world.hx + 0.3, (inTunnel ? this.world.te : this.world.hx) - 0.3);
+        cy = clamp(cy, C.WATER_Y + 0.3, this.world.ceil - 0.3);
+        cam.position.set(cx, cy, cz);
+        cam.lookAt(me.x + dx * 6, ey + dy * 6 - 0.3, me.z + dz * 6);
+      }
+    } else if (me.dead) {
       const mo = this.monsters[me.dead.m] || this.monsters[0];
       const k = Math.min(1, me.dead.t * 3);
       cam.position.set(me.x, me.y + 1.1 - me.dead.t * 0.25, me.z);
@@ -1794,7 +2211,7 @@ export class Game {
     }
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
-      const a = this.shake * 0.12;
+      const a = Math.min(this.shake, 1.2) * 0.12;
       cam.position.x += (Math.random() - 0.5) * a;
       cam.position.y += (Math.random() - 0.5) * a;
     }

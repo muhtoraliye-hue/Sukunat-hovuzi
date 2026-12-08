@@ -56,6 +56,7 @@ export const NOISE = {
   voice: 16,    // ratsiyada gapirish
   gate: 40,     // yashirin xona panjarasi ochildi
   rescue: 30,   // do'st qafasdan qutqarildi
+  siren: 999,   // tasodifiy hodisa: sirena (hamma monstr eshitadi)
 };
 export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run', 'click'];
 export const WATER_NOISES = ['splash', 'hop', 'wade', 'climb', 'stone', 'collapse'];
@@ -190,7 +191,7 @@ export function generateWorld(seed, level = 1) {
     { x: LX + 2.6, z: C.LAIR_Z + 1.5 },
     { x: LX + 4.6, z: C.LAIR_Z - 1.4 },
     { x: LX + 1.4, z: C.LAIR_Z + 2.3 },
-  ].slice(0, LV.monsters);
+  ].slice(0, LV.monsters).map((m, i) => ({ ...m, kind: LV.L >= 4 && i === 2 ? 'seer' : 'blind' }));
   const spawns = [-3, -1, 1, 3].map((x) => ({ x, z: 52 }));
 
   // 6) Fonarik batareyalari

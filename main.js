@@ -7,6 +7,7 @@ import { Input } from './input.js';
 import { Voice } from './voice.js';
 import { SERVER_URL } from './config.js';
 import { mapForLevel } from './world.js';
+import { HATS } from './models.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -29,6 +30,7 @@ let soloStart = false;
 const DIFF_NAMES = ['😌 Oson', '😐 Odatiy', '😈 Dahshat'];
 let myDiff = 1;
 let endPending = false;
+let tutStart = false;
 let autoDeadline = 0;
 let cfg = {};
 const SERVER_WS = SERVER_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -80,6 +82,80 @@ const VID = store.get('sk_vid') || (() => { const v = Math.random().toString(36)
   const d = parseInt(store.get('sk_diff') ?? '1', 10);
   myDiff = d >= 0 && d <= 2 ? d : 1;
 }
+// ---------- Rol, kiyim, sozlamalar, yutuqlar ----------
+const CLASSES = {
+  medic: { icon: '🩺', name: 'Medik', desc: "Do'stlarni 2 baravar tez qutqaradi (0.5 soniya)" },
+  elec: { icon: '🔋', name: 'Elektrik', desc: "Batareya 2 baravar uzoq yetadi, fonarik kuchliroq" },
+  scout: { icon: '🧭', name: 'Skaut', desc: "Kalitlar ustida oltin nur ko'radi — uzoqdan topadi" },
+  thrower: { icon: '🪨', name: 'Otuvchi', desc: "6 ta tosh bilan boshlaydi va uzoqroq otadi" },
+};
+const ACH = {
+  tut: "O'rganishni tugating",
+  first: 'Birinchi marta eshikdan qochib chiqing',
+  hide: 'Kabinada yashiring',
+  dry: "Suvga bir marta ham tushmasdan bosqichni o'ting",
+  savior: "Do'stingizni qafasdan qutqaring",
+  lvl5: '5-bosqichga yeting',
+  secret: 'Yashirin xonani oching',
+  final: "10 bosqichning hammasini o'ting",
+  hunter: "Monstr bo'lib g'alaba qiling",
+};
+const readJSON = (k, d) => { try { return JSON.parse(store.get(k) || '') ?? d; } catch { return d; } };
+let myCls = CLASSES[store.get('sk_cls')] ? store.get('sk_cls') : 'medic';
+let myHat = HATS[store.get('sk_hat')] ? store.get('sk_hat') : 'none';
+const achs = new Set(readJSON('sk_ach', []));
+const owned = new Set(readJSON('sk_own', []));
+const settings = {
+  gfx: (() => { const g = parseInt(store.get('sk_gfx') ?? '', 10); return g >= 0 && g <= 2 ? g : input.touch ? 1 : 2; })(),
+  mic: store.get('sk_mic') !== '0',
+  hear: store.get('sk_hear') !== '0',
+  vol: (() => { const v = parseInt(store.get('sk_vol') ?? '100', 10); return v >= 0 && v <= 100 ? v : 100; })(),
+};
+voice.setEnabled(settings.mic);
+voice.hear = settings.hear;
+sfx.setVolume(settings.vol / 100);
+
+// Telegram bulutida saqlash (boshqa telefonda ham yutuqlar va xaridlar saqlanadi)
+const cloud = inTelegram && tg.CloudStorage && tg.isVersionAtLeast?.('6.9') ? tg.CloudStorage : null;
+function saveProgress() {
+  store.set('sk_ach', JSON.stringify([...achs]));
+  store.set('sk_own', JSON.stringify([...owned]));
+  try {
+    cloud?.setItem('sk_ach', JSON.stringify([...achs]), () => {});
+    cloud?.setItem('sk_own', JSON.stringify([...owned]), () => {});
+  } catch {}
+}
+if (cloud) {
+  try {
+    cloud.getItems(['sk_ach', 'sk_own'], (err, v) => {
+      if (err || !v) return;
+      let more = false;
+      for (const [k, set] of [['sk_ach', achs], ['sk_own', owned]]) {
+        try { for (const x of JSON.parse(v[k] || '[]')) if (!set.has(x)) { set.add(x); more = true; } } catch {}
+      }
+      if (more) { saveProgress(); renderWardrobe(); }
+    });
+  } catch {}
+}
+const hatUnlocked = (h) => h === 'none' || (HATS[h]?.ach && achs.has(HATS[h].ach)) || owned.has(h);
+
+function unlockAch(id) {
+  if (!ACH[id] || achs.has(id)) return;
+  achs.add(id);
+  saveProgress();
+  const hat = Object.entries(HATS).find(([, v]) => v.ach === id);
+  const msg = `🏅 Yutuq: ${ACH[id]}` + (hat ? ` — ${hat[1].icon} ${hat[1].name} ochildi!` : '');
+  if (game) hud.toast(msg, 'good');
+  else toast(msg);
+  sfx.chime();
+  haptic('success');
+  renderWardrobe();
+}
+
+function sendProfile() {
+  conn?.send({ t: 'prof', cls: myCls, hat: myHat });
+}
+
 function playerName() {
   let n = nameInput.value.trim().slice(0, 16);
   if (!n) n = tgUser?.first_name || "O'yinchi" + Math.floor(Math.random() * 90 + 10);
@@ -124,8 +200,29 @@ const hud = {
   },
   setPlayers(list) {
     $('#h-players').innerHTML = list
-      .map((p) => `<span class="pp s${p.status}" style="--c:${p.color}">${p.status === 1 ? '💀 ' : p.status === 2 ? '🚪 ' : ''}${esc(p.name)}${p.me ? ' (siz)' : ''}</span>`)
+      .map((p) => `<span class="pp s${p.status}" style="--c:${p.color}">${p.status === 1 ? '💀 ' : p.status === 2 ? '🚪 ' : p.status === 3 ? '😈 ' : ''}${esc(p.name)}${p.me ? ' (siz)' : ''}</span>`)
       .join('');
+  },
+  setTut(text, i, n) {
+    const el = $('#tut');
+    el.classList.toggle('hidden', !text);
+    if (text) {
+      $('#tut-step').textContent = `${i}/${n}`;
+      $('#tut-text').textContent = text;
+    }
+  },
+  setMonGrace(n) {
+    if (n === this._grace) return;
+    this._grace = n;
+    $('#mongrace').classList.toggle('on', n > 0);
+    if (n > 0) $('#mongrace b').textContent = n;
+  },
+  setLunge(cd) {
+    const v = cd > 0 ? Math.ceil(cd) : 0;
+    if (v === this._lunge) return;
+    this._lunge = v;
+    $('#b-jump .lbl').textContent = v ? `⏳${v}` : 'HUJUM';
+    $('#b-jump').classList.toggle('cool', v > 0);
   },
   setNoise(v) {
     if (Math.abs(v - this._noise) < 0.02) return;
@@ -188,6 +285,7 @@ const hud = {
     setTimeout(() => el.remove(), 12600);
   },
   setClimb(b) {
+    if (document.body.classList.contains('monmode')) return;
     if (b === this._climb) return;
     this._climb = b;
     $('#b-jump').classList.toggle('climb', b);
@@ -212,7 +310,9 @@ const hud = {
     f.className = 'on ' + kind;
   },
   reset() {
-    this._climb = null; this._noise = -1; this._danger = -1; this._spec = undefined; this._bat = '';
+    this._climb = null; this._noise = -1; this._danger = -1; this._spec = undefined; this._bat = ''; this._grace = -1; this._lunge = -1;
+    this.setTut(null);
+    this.setMonGrace(0);
     $('#toasts').innerHTML = '';
     this.banner(null);
     this.setSpectate(null, false);
@@ -234,7 +334,8 @@ const hud = {
 function show(name) {
   screen = name;
   if (name === 'menu') voice.release();
-  for (const id of ['menu', 'lobby', 'end']) $('#' + id).classList.toggle('hidden', id !== name);
+  for (const id of ['menu', 'lobby', 'end', 'wardrobe']) $('#' + id).classList.toggle('hidden', id !== name);
+  if (name !== 'game') $('#settings').classList.add('hidden');
   const ing = name === 'game';
   document.body.classList.toggle('ingame', ing);
   $('#hud').classList.toggle('hidden', !ing);
@@ -258,7 +359,8 @@ function renderLobby() {
     const p = room.players[i];
     if (p) {
       const badge = [p.away ? '📡 uzildi' : '', p.id === room.host ? '👑 host' : '', p.id === myId ? 'siz' : ''].filter(Boolean).join(' · ');
-      slots.push(`<div class="slot" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}<span class="badge">${badge}</span></div>`);
+      const icons = `${CLASSES[p.cls]?.icon || ''}${p.hat && p.hat !== 'none' ? HATS[p.hat]?.icon || '' : ''}`;
+      slots.push(`<div class="slot" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)} <span class="ico">${icons}</span><span class="badge">${badge}</span></div>`);
     } else slots.push(`<div class="slot empty">bo'sh joy...</div>`);
   }
   $('#l-players').innerHTML = slots.join('');
@@ -270,7 +372,19 @@ function renderLobby() {
     b.classList.toggle('on', Number(b.dataset.d) === (room.diff ?? 1));
     b.disabled = !host;
   }
-  $('#l-diffnote').textContent = host ? "Qiyinlikni siz tanlaysiz · 10 bosqich" : `Qiyinlik: ${DIFF_NAMES[room.diff ?? 1]} · 10 bosqich`;
+  const hunt = room.mode === 'hunt';
+  $('#l-diffnote').textContent = hunt
+    ? "😈 Bittangiz monstr bo'lasiz (tasodifiy). U ko'r — faqat tovushni ko'radi. Odamlar kalitlarni yig'ib qochadi."
+    : host ? "Qiyinlikni siz tanlaysiz · 10 bosqich" : `Qiyinlik: ${DIFF_NAMES[room.diff ?? 1]} · 10 bosqich`;
+  for (const b of document.querySelectorAll('#l-mode [data-mode]')) {
+    b.classList.toggle('on', b.dataset.mode === (room.mode || 'coop'));
+    b.disabled = !host;
+  }
+  if (host && hunt && room.players.length < 2) {
+    $('#b-start').disabled = true;
+    $('#b-start').textContent = 'Kamida 2 kishi kerak';
+  }
+  renderCls();
   autoDeadline = room.autoIn != null && room.state === 'lobby' ? Date.now() + room.autoIn * 1000 : 0;
   updateAuto();
 }
@@ -326,7 +440,7 @@ function online() {
   const c = new OnlineConn(SERVER_WS);
   conn = c;
   wire(c);
-  c.send({ t: 'hello', name: playerName(), vid: VID });
+  c.send({ t: 'hello', name: playerName(), vid: VID, cls: myCls, hat: myHat });
   loading(true);
   return c;
 }
@@ -352,7 +466,7 @@ function onMsg(m) {
         // server bizni unutib qo'ygan (45 soniyadan ko'p o'tdi yoki server qayta yongan)
         netStatus('online');
         loading(false);
-        conn?.send({ t: 'hello', name: playerName(), vid: VID });
+        conn?.send({ t: 'hello', name: playerName(), vid: VID, cls: myCls, hat: myHat });
         if (game || room) {
           stopGame();
           room = null;
@@ -375,7 +489,7 @@ function onMsg(m) {
       }
       if (game || screen === 'end') return renderLobby();
       if (!conn?.online) {
-        if (soloStart && m.state === 'lobby') { soloStart = false; conn.send({ t: 'start' }); }
+        if (soloStart && m.state === 'lobby') { soloStart = false; conn.send({ t: 'start', tut: tutStart }); tutStart = false; }
         return;
       }
       if (m.state === 'lobby') { show('lobby'); renderLobby(); }
@@ -388,7 +502,7 @@ function onMsg(m) {
       loading(false);
       if (game && game.world.seed === m.seed) game.applySync(m, false);
       else {
-        beginGame({ seed: m.seed, players: m.players, level: m.level, diff: m.diff }, true);
+        beginGame({ seed: m.seed, players: m.players, level: m.level, diff: m.diff, mode: m.mode, mon: m.mon, tut: m.tut }, true);
         game.applySync(m, true);
       }
       break;
@@ -429,8 +543,15 @@ function onMsg(m) {
 // ---------- O'yin ----------
 function ensureRenderer() {
   if (renderer) return;
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, input.touch ? 1.5 : 2));
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.gfx >= 1, powerPreference: 'high-performance' });
+  applyGfx();
+}
+
+function applyGfx() {
+  if (!renderer) return;
+  const dpr = devicePixelRatio || 1;
+  renderer.setPixelRatio(settings.gfx === 0 ? Math.min(dpr, 0.85) : settings.gfx === 1 ? Math.min(dpr, input.touch ? 1.25 : 1.5) : Math.min(dpr, 2));
+  game?.resize();
 }
 
 function beginGame(m, resumed = false) {
@@ -443,13 +564,22 @@ function beginGame(m, resumed = false) {
   sfx.unlock();
   sfx.ambience(true);
   document.body.classList.toggle('solo', !conn?.online);
-  game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic, voice });
+  const isMon = m.mode === 'hunt' && m.mon === myId;
+  document.body.classList.toggle('monmode', isMon);
+  document.body.classList.toggle('tutmode', !!m.tut);
+  document.body.classList.toggle('nomic', !settings.mic);
+  game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic, voice, gfx: settings.gfx, onAch: unlockAch });
+  if (isMon) hud.setLunge(0);
   if (!resumed) {
     const L = m.level || 1, nk = game.world.keys.length, dn = DIFF_NAMES[m.diff ?? 1], mn = game.world.mapName;
-    if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${mn} · ${dn} · ${nk} ta kalitni toping`, 'intro');
+    const monName = m.players.find((p) => p.id === m.mon)?.name || '?';
+    if (m.tut) hud.banner("📚 O'RGANISH", "Yuqoridagi ko'rsatmalarga amal qiling. Monstr ushlasa — qaytadan boshlaysiz", 'intro');
+    else if (isMon) hud.banner('😈 SIZ — MONSTR', `${mn}. Ko'rmaysiz — faqat tovush to'lqinlarini sezasiz. Odamlarni suvda yoki platforma chetida ushlang!`, 'dead');
+    else if (m.mode === 'hunt') hud.banner(`😈 MONSTR — ${monName}`, `${mn}. U ko'r, lekin har bir shovqinni ko'radi. ${nk} ta kalitni yig'ib qoching!`, 'dead');
+    else if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${mn} · ${dn} · ${nk} ta kalitni toping`, 'intro');
     else if (L >= 10) hud.banner('10-BOSQICH', `${mn}. Oxirgi va eng dahshatlisi. ${game.world.monsters.length} ta monstr...`, 'dead');
     else hud.banner(`${L}-BOSQICH · ${mn.toUpperCase()}`, `${dn} · ${nk} ta kalit · ${game.world.monsters.length} ta monstr`, 'intro');
-    setTimeout(() => game && hud.banner(null), 3000);
+    setTimeout(() => game && hud.banner(null), m.mode === 'hunt' || m.tut ? 4500 : 3000);
   }
   endPending = false;
   if (inTelegram && input.touch && tg.isVersionAtLeast?.('8.0')) {
@@ -465,6 +595,8 @@ function stopGame() {
   input.enabled = false;
   input.reset();
   sfx.ambience(false);
+  sfx.duck(1);
+  document.body.classList.remove('monmode', 'tutmode');
   if (document.pointerLockElement) document.exitPointerLock?.();
   if (inTelegram && tg.isFullscreen) {
     try { tg.exitFullscreen(); } catch {}
@@ -478,7 +610,24 @@ function onEnd(m) {
     stopGame();
     const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, '0');
     const dn = DIFF_NAMES[m.diff ?? 1];
-    if (m.final) {
+    if (m.tut) {
+      $('#end').className = 'screen ' + (m.win ? 'win' : 'lose');
+      $('#e-title').textContent = m.win ? "O'RGANISH TUGADI 🎓" : "O'RGANISH TO'XTADI";
+      $('#e-sub').textContent = m.win ? "Endi haqiqiy o'yinga tayyorsiz! Tezkor o'yin yoki do'stlar bilan xona oching." : "Keyinroq yana urinib ko'ring";
+      if (m.win) {
+        store.set('sk_tutdone', '1');
+        $('#b-tut').classList.remove('hot');
+        unlockAch('tut');
+      }
+    } else if (m.mode === 'hunt') {
+      const iAmMon = m.monId === myId;
+      const won = iAmMon ? m.monWin : !m.monWin;
+      $('#end').className = 'screen ' + (won ? 'win' : 'lose');
+      $('#e-title').textContent = m.monLeft ? 'MONSTR CHIQIB KETDI' : m.monWin ? "MONSTR G'OLIB 😈" : 'ODAMLAR QOCHIB QUTULDI';
+      $('#e-sub').textContent = (iAmMon ? (m.monWin ? "Siz hammasini tutdingiz!" : 'Ular sizdan qochib ketdi...') : won ? "Siz g'olib jamoadasiz!" : 'Monstr sizlarni tutdi...') + ` · Vaqt: ${mm}:${ss}`;
+      if (iAmMon && m.monWin) unlockAch('hunter');
+    } else if (m.final) {
+      unlockAch('final');
       $('#end').className = 'screen final';
       $('#e-title').textContent = "NURLI YO'L ✨";
       $('#e-sub').textContent = `10 bosqichning hammasidan o'tdingiz! · ${dn} · Vaqt: ${mm}:${ss}`;
@@ -490,7 +639,7 @@ function onEnd(m) {
       $('#e-sub').textContent = `${m.level || 1}-bosqichgacha yetdingiz · ${dn} · Vaqt: ${mm}:${ss}`;
     }
     $('#e-list').innerHTML = m.res
-      .map((r) => `<div class="slot" style="--c:${r.color}"><span class="dot"></span>${esc(r.name)}<span class="badge">${r.escaped ? '🚪 qutuldi' : '💀 ushlandi'}</span></div>`)
+      .map((r) => `<div class="slot" style="--c:${r.color}"><span class="dot"></span>${esc(r.name)}<span class="badge">${r.mon ? '😈 monstr' : r.escaped ? '🚪 qutuldi' : '💀 ushlandi'}</span></div>`)
       .join('');
     $('#b-again').textContent = conn?.online ? 'Lobbiga qaytish' : "Qayta o'ynash";
     show('end');
@@ -500,6 +649,7 @@ function onEnd(m) {
 function goBack() {
   sfx.click();
   if (screen === 'game') return confirmLeave();
+  if (screen === 'wardrobe') return show('menu');
   if (screen === 'lobby' || screen === 'end') return leave();
 }
 
@@ -552,16 +702,161 @@ tap('#b-join', () => {
   if (!/^[A-Z]{4}$/.test(code)) return toast('Kod 4 ta harfdan iborat');
   online().send({ t: 'join', code });
 });
-tap('#b-solo', () => {
+function startSolo(tut) {
   closeConn();
   conn = new LocalConn();
   wire(conn);
   soloStart = true;
-  conn.send({ t: 'hello', name: playerName() });
+  tutStart = !!tut;
+  conn.send({ t: 'hello', name: playerName(), cls: myCls, hat: myHat });
   conn.send({ t: 'create' });
-  conn.send({ t: 'diff', d: myDiff });
-});
+  conn.send({ t: 'diff', d: tut ? 0 : myDiff });
+}
+tap('#b-solo', () => startSolo(false));
+tap('#b-tut', () => startSolo(true));
+if (!store.get('sk_tutdone')) $('#b-tut').classList.add('hot');
 tap('#b-start', () => conn?.send({ t: 'start' }));
+
+// ---------- Rol tanlash (menyu va lobbi) ----------
+function renderCls() {
+  for (const b of document.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === myCls);
+  for (const el of document.querySelectorAll('.cls-desc')) el.textContent = `${CLASSES[myCls].icon} ${CLASSES[myCls].name}: ${CLASSES[myCls].desc}`;
+}
+renderCls();
+for (const b of document.querySelectorAll('[data-cls]')) {
+  b.addEventListener('click', () => {
+    sfx.unlock();
+    sfx.click();
+    myCls = b.dataset.cls;
+    store.set('sk_cls', myCls);
+    renderCls();
+    sendProfile();
+  });
+}
+
+// ---------- O'yin turi (lobbi, host tanlaydi) ----------
+for (const b of document.querySelectorAll('#l-mode [data-mode]')) {
+  b.addEventListener('click', () => {
+    sfx.unlock();
+    sfx.click();
+    if (room && room.host === myId) conn?.send({ t: 'mode', m: b.dataset.mode });
+  });
+}
+
+// ---------- Kiyimlar va yutuqlar ----------
+function renderWardrobe() {
+  const box = $('#w-grid');
+  if (!box) return;
+  const canBuy = inTelegram && !!tg.openInvoice && tg.isVersionAtLeast?.('6.1');
+  box.innerHTML = Object.entries(HATS)
+    .map(([id, h]) => {
+      const un = hatUnlocked(id);
+      const need = h.stars ? (canBuy ? `⭐ ${h.stars} Stars` : "⭐ Faqat Telegram ichida") : h.ach ? `🔒 ${ACH[h.ach]}` : '';
+      return `<button class="witem${un ? '' : ' locked'}${id === myHat ? ' on' : ''}" data-hat="${id}">
+        <span class="wi">${h.icon}</span><b>${esc(h.name)}</b><small>${un ? (id === myHat ? '✅ Kiyilgan' : 'Kiyish') : esc(need)}</small></button>`;
+    })
+    .join('');
+  $('#w-count').textContent = `🏅 Yutuqlar: ${[...achs].filter((a) => ACH[a]).length}/${Object.keys(ACH).length}`;
+  $('#b-ward-n').textContent = myHat !== 'none' ? HATS[myHat].icon : '🎩';
+}
+renderWardrobe();
+$('#w-grid').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-hat]');
+  if (!b) return;
+  sfx.unlock();
+  sfx.click();
+  const id = b.dataset.hat;
+  if (hatUnlocked(id)) {
+    myHat = id;
+    store.set('sk_hat', id);
+    sendProfile();
+    renderWardrobe();
+    return;
+  }
+  const h = HATS[id];
+  if (h.stars) buy(id);
+  else toast(`🔒 Ochish uchun: ${ACH[h.ach]}`);
+});
+async function buy(id) {
+  if (!inTelegram || !tg.openInvoice) return toast("Stars bilan sotib olish faqat Telegram ichida ishlaydi");
+  loading(true, "To'lov tayyorlanmoqda...");
+  try {
+    const r = await fetch(HTTP_BASE + '/invoice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ item: id, u: tgUser?.id || '' }) });
+    const j = await r.json();
+    loading(false);
+    if (!j.link) return toast(j.err || "To'lov hozir ishlamayapti");
+    tg.openInvoice(j.link, (status) => {
+      if (status === 'paid') {
+        owned.add(id);
+        saveProgress();
+        myHat = id;
+        store.set('sk_hat', id);
+        sendProfile();
+        renderWardrobe();
+        toast(`✨ ${HATS[id].icon} ${HATS[id].name} sizniki!`);
+        sfx.chime();
+        haptic('success');
+      } else if (status === 'failed') toast("To'lov amalga oshmadi");
+    });
+  } catch {
+    loading(false);
+    toast("Server bilan aloqa yo'q");
+  }
+}
+tap('#b-ward', () => { renderWardrobe(); show('wardrobe'); });
+tap('#w-back', () => show('menu'));
+
+// ---------- Sozlamalar (menyuda va o'yin ichida) ----------
+function renderSettings() {
+  for (const b of document.querySelectorAll('#gfx-seg [data-gfx]')) b.classList.toggle('on', Number(b.dataset.gfx) === settings.gfx);
+  $('#set-mic').classList.toggle('on', settings.mic);
+  $('#set-mic').textContent = settings.mic ? '🎙 Yoqilgan' : "🔇 O'chirilgan";
+  $('#set-hear').classList.toggle('on', settings.hear);
+  $('#set-hear').textContent = settings.hear ? '🔊 Eshitaman' : "🔇 O'chirilgan";
+  $('#set-vol').value = settings.vol;
+  $('#set-vol-v').textContent = settings.vol + '%';
+}
+function openSettings() {
+  renderSettings();
+  $('#settings').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock?.();
+}
+renderSettings();
+for (const b of document.querySelectorAll('#gfx-seg [data-gfx]')) {
+  b.addEventListener('click', () => {
+    sfx.click();
+    settings.gfx = Number(b.dataset.gfx);
+    store.set('sk_gfx', String(settings.gfx));
+    applyGfx();
+    renderSettings();
+    toast(settings.gfx === 0 ? "🔋 Past grafika: keyingi bosqichdan yengilroq bo'ladi" : 'Grafika saqlandi');
+  });
+}
+$('#set-mic').addEventListener('click', () => {
+  sfx.click();
+  settings.mic = !settings.mic;
+  store.set('sk_mic', settings.mic ? '1' : '0');
+  voice.setEnabled(settings.mic);
+  document.body.classList.toggle('nomic', !settings.mic);
+  renderSettings();
+});
+$('#set-hear').addEventListener('click', () => {
+  sfx.click();
+  settings.hear = !settings.hear;
+  store.set('sk_hear', settings.hear ? '1' : '0');
+  voice.hear = settings.hear;
+  renderSettings();
+});
+$('#set-vol').addEventListener('input', (e) => {
+  settings.vol = Number(e.target.value) | 0;
+  store.set('sk_vol', String(settings.vol));
+  sfx.setVolume(settings.vol / 100);
+  $('#set-vol-v').textContent = settings.vol + '%';
+});
+$('#set-close').addEventListener('click', () => { sfx.click(); $('#settings').classList.add('hidden'); });
+tap('#b-set', openSettings);
+$('#b-set2').addEventListener('click', () => { sfx.unlock(); openSettings(); });
+$('#tut-skip').addEventListener('click', () => { sfx.click(); game?.tutNext(); });
 tap('#b-leave', () => leave());
 tap('#b-invite', () => {
   if (!room) return;
