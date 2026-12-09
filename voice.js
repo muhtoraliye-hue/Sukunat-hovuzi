@@ -256,7 +256,7 @@ export class Voice {
   }
 
   // Kelgan ovozni chalish (rate — yuboruvchining chastotasi; eski versiyalar 8000/16000 yuboradi)
-  play(data, vol = 1, pan = 0, rate = 8000) {
+  play(data, vol = 1, pan = 0, rate = 8000, opts = {}) {
     const sfx = this.sfx;
     if (!sfx.ok || !this.hear) return;
     let bytes;
@@ -278,14 +278,15 @@ export class Voice {
       }
     }
     // do'st gapirganda o'yin ovozi biroz pasayadi — ovoz aniq eshitiladi
+    const pitch = opts.pitch || 1;
     this.playing++;
     sfx.duck(this.recording ? 0.3 : 0.45);
-    sfx.radio(0.1 * vol);
-    sfx.playVoice(buf, vol, pan);
+    if (!opts.noRadio) sfx.radio(0.1 * vol);
+    sfx.playVoice(buf, vol, pan, pitch);
     setTimeout(() => {
       this.playing--;
       if (this.playing <= 0 && !this.recording) sfx.duck(1);
-      sfx.radio(0.08 * vol);
-    }, buf.duration * 1000);
+      if (!opts.noRadio) sfx.radio(0.08 * vol);
+    }, (buf.duration / pitch) * 1000);
   }
 }

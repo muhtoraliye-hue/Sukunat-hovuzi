@@ -122,11 +122,12 @@ export class Sfx {
   }
 
   // Do'stning ovozi — toza va tushunarli (faqat past g'uvillash kesiladi, ovoz tekislanadi)
-  playVoice(buf, vol = 1, pan = 0) {
+  playVoice(buf, vol = 1, pan = 0, rate = 1) {
     if (!this.ok) return;
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.playbackRate.value = rate;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 90;
@@ -575,6 +576,186 @@ export class Sfx {
     n.connect(lp).connect(ng).connect(out);
     n.start(t);
     n.stop(t + 0.65);
+  }
+
+  // ---------- Qo'rqinchli monstr tovushlari ----------
+  // Ovdagi monstr: suyaklar shaqirlashi (tez-tez chiqillash)
+  rattle(vol = 0.5, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    const out = this._out(vol, pan, 0.35);
+    const n = 7 + Math.floor(Math.random() * 7);
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i * (0.028 + Math.random() * 0.03);
+      const src = this._noise();
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1400 + Math.random() * 2200;
+      bp.Q.value = 6;
+      const g = ctx.createGain();
+      this._env(g, t, 0.002, 0.9, 0.03);
+      src.connect(bp).connect(g).connect(out);
+      src.start(t);
+      src.stop(t + 0.05);
+    }
+  }
+
+  // Suyak qarsillashi (bosh keskin burilganda)
+  boneCrack(vol = 0.4, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const out = this._out(vol, pan, 0.4);
+    for (let i = 0; i < 3; i++) {
+      const tt = t + i * 0.045 + Math.random() * 0.02;
+      const src = this._noise();
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 900;
+      const g = ctx.createGain();
+      this._env(g, tt, 0.001, 1.2, 0.04);
+      src.connect(hp).connect(g).connect(out);
+      src.start(tt);
+      src.stop(tt + 0.06);
+    }
+  }
+
+  // Shivirlash: qayerdandir eshitiladigan tushunarsiz pichirlash
+  whisper(vol = 0.25, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime, dur = 1.6 + Math.random() * 1.2;
+    const src = this._noise();
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.Q.value = 9;
+    const f2 = ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.Q.value = 7;
+    // "so'z"larni taqlid qilish: formantlar sakrab turadi
+    for (let k = 0; k < dur / 0.12; k++) {
+      const tt = t + k * 0.12;
+      f1.frequency.setValueAtTime(500 + Math.random() * 900, tt);
+      f2.frequency.setValueAtTime(1800 + Math.random() * 1600, tt);
+    }
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    for (let k = 0; k < dur / 0.18; k++) g.gain.setValueAtTime(Math.random() < 0.7 ? 0.6 + Math.random() * 0.6 : 0.05, t + k * 0.18);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const mix = ctx.createGain();
+    src.connect(f1).connect(mix);
+    src.connect(f2).connect(mix);
+    mix.connect(g).connect(this._out(vol, pan, 0.7));
+    src.start(t);
+    src.stop(t + dur + 0.05);
+  }
+
+  // Hidlash (qidirayotgan monstr)
+  sniff(vol = 0.3, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = t0 + i * 0.16;
+      const src = this._noise();
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2400;
+      bp.Q.value = 1.2;
+      const g = ctx.createGain();
+      this._env(g, t, 0.02, 0.8, 0.12);
+      src.connect(bp).connect(g).connect(this._out(vol, pan, 0.3));
+      src.start(t);
+      src.stop(t + 0.14);
+    }
+  }
+
+  // Qo'rqitish zarbasi (ushlanganda): kuchli gumburlash + chiyillash
+  scareHit(vol = 1) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const out = this._out(vol, 0, 0.5);
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(90, t);
+    o.frequency.exponentialRampToValueAtTime(28, t + 0.7);
+    const g = ctx.createGain();
+    this._env(g, t, 0.005, 1.6, 0.9);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + 1);
+    const n = this._noise();
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2500;
+    const g2 = ctx.createGain();
+    this._env(g2, t, 0.003, 0.9, 0.5);
+    n.connect(hp).connect(g2).connect(out);
+    n.start(t);
+    n.stop(t + 0.6);
+    const s = ctx.createOscillator();
+    s.type = 'sawtooth';
+    s.frequency.setValueAtTime(1800, t);
+    s.frequency.linearRampToValueAtTime(2600, t + 0.4);
+    const g3 = ctx.createGain();
+    this._env(g3, t, 0.01, 0.25, 0.6);
+    s.connect(g3).connect(out);
+    s.start(t);
+    s.stop(t + 0.65);
+  }
+
+  // ---------- Muz ----------
+  iceStep(vol = 0.2, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const src = this._noise();
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 3200 + Math.random() * 1500;
+    bp.Q.value = 2;
+    const g = ctx.createGain();
+    this._env(g, t, 0.002, 0.8, 0.07);
+    src.connect(bp).connect(g).connect(this._out(vol, pan, 0.4));
+    src.start(t);
+    src.stop(t + 0.09);
+  }
+
+  iceCrack(vol = 0.6, pan = 0) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    const out = this._out(vol, pan, 0.6);
+    for (let i = 0; i < 9; i++) {
+      const t = t0 + i * (0.02 + Math.random() * 0.05);
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(3000 + Math.random() * 3000, t);
+      o.frequency.exponentialRampToValueAtTime(400 + Math.random() * 400, t + 0.06);
+      const g = ctx.createGain();
+      this._env(g, t, 0.001, 0.5, 0.08);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + 0.1);
+    }
+    const n = this._noise();
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 700;
+    const g2 = ctx.createGain();
+    this._env(g2, t0 + 0.1, 0.02, 1, 0.7);
+    n.connect(lp).connect(g2).connect(out);
+    n.start(t0 + 0.1);
+    n.stop(t0 + 0.85);
+  }
+
+  // Kodli qulf tugmasi
+  beep(ok = true) {
+    if (!this.ok) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = ok ? 1250 : 180;
+    const g = ctx.createGain();
+    this._env(g, t, 0.003, 0.12, ok ? 0.08 : 0.45);
+    o.connect(g).connect(this._out(0.5, 0, 0.1));
+    o.start(t);
+    o.stop(t + (ok ? 0.1 : 0.5));
   }
 
   // Sirena (tasodifiy hodisa): uzoqdan kelayotgan qo'rqinchli uvillash

@@ -39,6 +39,8 @@ C.LAST_ROW_Z = C.FIRST_ROW_Z - (C.ROWS - 1) * C.SPACING;
 C.EXIT_EDGE = C.LAST_ROW_Z - 1.6 - 2.4;
 C.Z_END = C.EXIT_EDGE - 12;
 C.LAIR_Z = (C.FIRST_ROW_Z + C.LAST_ROW_Z) / 2;
+export const ICE_Y = -0.3; // muz xaritasida muz yuzasi (suvdan biroz baland)
+export const CODE_LEVELS = [3, 5, 7, 9]; // eshik kodli qulf bilan
 
 // Shovqin radiuslari (monstr shu masofadan eshitadi)
 export const NOISE = {
@@ -57,8 +59,13 @@ export const NOISE = {
   gate: 40,     // yashirin xona panjarasi ochildi
   rescue: 30,   // do'st qafasdan qutqarildi
   siren: 999,   // tasodifiy hodisa: sirena (hamma monstr eshitadi)
+  ice: 13,      // muz ustida yurish (chirsillaydi)
+  iceRun: 26,   // muz ustida yugurish
+  icebreak: 60, // muz sindi
+  stoneIce: 35, // tosh muzga tushdi
+  codebad: 70,  // noto'g'ri kod — qulf chinqiradi
 };
-export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run', 'click'];
+export const CLIENT_NOISES = ['splash', 'hop', 'wade', 'climb', 'land', 'run', 'click', 'ice', 'iceRun'];
 export const WATER_NOISES = ['splash', 'hop', 'wade', 'climb', 'stone', 'collapse'];
 
 export function rng(seed) {
@@ -75,13 +82,15 @@ export function rng(seed) {
 export const colX = (c, cols = C.COLS) => (c - (cols - 1) / 2) * C.SPACING;
 export const rowZ = (r) => C.FIRST_ROW_Z - r * C.SPACING;
 
-// Xaritalar: har bosqichda boshqa joy (1 Hovuz, 2 Yerto'la, 3 Tunnel, 4 Hovuz ...)
+// Xaritalar: har bosqichda boshqa joy
 export const MAPS = [
   { id: 'hovuz', name: 'Hovuz zali', hx: 27, cols: 9, ceil: 9, fill: 0 },
   { id: 'yertola', name: "Yerto'la", hx: 19, cols: 7, ceil: 5.2, fill: 0.04 },
   { id: 'tunnel', name: 'Kanalizatsiya tunneli', hx: 9.5, cols: 3, ceil: 6, fill: 0.2 },
+  { id: 'muz', name: 'Muz hovuz', hx: 22, cols: 7, ceil: 8, fill: -0.06, ice: true },
 ];
-export const mapForLevel = (L) => MAPS[(Math.max(1, L | 0) - 1) % MAPS.length];
+const LEVEL_MAPS = ['hovuz', 'yertola', 'tunnel', 'muz', 'hovuz', 'yertola', 'muz', 'tunnel', 'muz', 'hovuz'];
+export const mapForLevel = (L) => MAPS.find((m) => m.id === LEVEL_MAPS[(Math.max(1, Math.min(C.LEVELS, L | 0 || 1)) - 1)]) || MAPS[0];
 
 // Bosqichga qarab xarita qiyinlashadi
 export function levelInfo(level) {
@@ -191,7 +200,11 @@ export function generateWorld(seed, level = 1) {
     { x: LX + 2.6, z: C.LAIR_Z + 1.5 },
     { x: LX + 4.6, z: C.LAIR_Z - 1.4 },
     { x: LX + 1.4, z: C.LAIR_Z + 2.3 },
-  ].slice(0, LV.monsters).map((m, i) => ({ ...m, kind: LV.L >= 4 && i === 2 ? 'seer' : 'blind' }));
+  ].slice(0, LV.monsters).map((m, i) => ({
+    ...m,
+    // 4-5: Ko'ruvchi; 6-7: Taqlidchi; 8-10: ikkalasi
+    kind: i === 2 && LV.L >= 4 ? (LV.L === 6 || LV.L === 7 ? 'mimic' : 'seer') : i === 3 ? 'mimic' : 'blind',
+  }));
   const spawns = [-3, -1, 1, 3].map((x) => ({ x, z: 52 }));
 
   // 6) Fonarik batareyalari
@@ -247,11 +260,58 @@ export function generateWorld(seed, level = 1) {
     ],
   };
 
+  // 9) Muz xarita: muz plitalari (ba'zilari yupqa — ustida tursang sinadi)
+  let ice = null;
+  if (MP.ice) {
+    const IR = rng(seed ^ 0x2c1b3c6d);
+    const cs = 2.6, x0 = -HX, z0 = C.EXIT_EDGE;
+    const nx = Math.ceil((2 * HX) / cs), nz = Math.ceil((C.START_EDGE - C.EXIT_EDGE) / cs);
+    const weak = new Uint8Array(nx * nz);
+    for (let i = 0; i < weak.length; i++) weak[i] = IR() < 0.13 + LV.L * 0.004 ? 1 : 0;
+    ice = { cs, x0, z0, nx, nz, weak };
+  }
+
+  // 10) Kodli qulf: 4 raqam devorlarga yozilgan (faqat fonarik bilan ko'rinadi)
+  let code = null;
+  if (CODE_LEVELS.includes(LV.L)) {
+    const CR = rng(seed ^ 0x5bd1e995);
+    const digits = [0, 1, 2, 3].map(() => Math.floor(CR() * 10));
+    const span = C.START_EDGE - C.EXIT_EDGE - 16;
+    const spots = [];
+    for (let i = 0; i < 4; i++) {
+      let spot = null;
+      for (let t = 0; t < 20 && !spot; t++) {
+        const z = C.START_EDGE - 8 - (i + 0.15 + CR() * 0.7) * (span / 4);
+        const side = CR() < 0.5 ? -1 : 1;
+        if (side < 0 && alcoves.some((a) => Math.abs(a - z) < 3.6)) continue;
+        if (side > 0 && Math.abs(z - C.LAIR_Z) < 6) continue;
+        spot = { i, x: side * (HX - 0.04), z, side };
+      }
+      spots.push(spot || { i, x: -(HX - 0.04), z: C.START_EDGE - 10 - i * 20, side: -1 });
+    }
+    code = { digits, spots };
+  }
+
   return {
     seed, level: LV.L, platforms, keys, piles, pillars, monsters, spawns, batteries, cabins, solids, secret, alcoves,
     secretOpen: false, lair: { x: LX, z: C.LAIR_Z },
     map: MP.id, mapName: MP.name, hx: HX, te: HX + 12, ceil: MP.ceil, cols: COLS,
+    ice, iceBroken: new Set(), code,
   };
+}
+
+// Muz plitasi raqami (yo'q bo'lsa -1)
+export function iceIndex(world, x, z) {
+  const I = world.ice;
+  if (!I || x > world.hx) return -1;
+  const ix = Math.floor((x - I.x0) / I.cs), iz = Math.floor((z - I.z0) / I.cs);
+  if (ix < 0 || iz < 0 || ix >= I.nx || iz >= I.nz) return -1;
+  return iz * I.nx + ix;
+}
+
+export function iceIntact(world, x, z) {
+  const i = iceIndex(world, x, z);
+  return i >= 0 && !world.iceBroken.has(i);
 }
 
 export function isDryFloor(x, z) {
@@ -281,7 +341,8 @@ export function inSecretRoom(world, x, z) {
 export function groundAt(world, x, z, collapsed) {
   if (x <= world.hx && isDryFloor(x, z)) return 0;
   if (inSecretRoom(world, x, z)) return 0;
-  return platformAt(world, x, z, collapsed) >= 0 ? 0 : C.POOL_Y;
+  if (platformAt(world, x, z, collapsed) >= 0) return 0;
+  return world.ice && iceIntact(world, x, z) ? ICE_Y : C.POOL_Y;
 }
 
 // Doirani (x,z,r) devorlar, ustunlar va (walls=true bo'lsa) platforma yon tomonlaridan itarib chiqaradi

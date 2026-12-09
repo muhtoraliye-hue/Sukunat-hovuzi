@@ -31,8 +31,8 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 🫥 Yashirinish | Platformalardagi kabinaga kirsangiz monstrlar sizni eshitmaydi va ushlamaydi |
 | 🧠 Aqlli monstrlar | Qayoqqa yugurayotganingizni taxmin qiladi, ikkinchisi aylanib o'tadi, shovqinli joylarni eslab qoladi, platforma chetida pistirma qo'yadi. 3-bosqichdan (yoki Dahshat'da) platforma chetida turganni ham tortib oladi |
 | 🗝 Yashirin xona | Kumush kalitni topib, chap devordagi panjarali arkaga suv orqali boring — panjara ochiladi. Ichida 2 batareya, toshlar va 🧿 tumor (ushlanganda bir marta qutqaradi) |
-| 🎙 Ratsiya | Tugmani bosib turib gapiring (4 soniyagacha, 16 kHz sifat) — do'stlar eshitadi. Lekin 16 m ichidagi monstr ham eshitadi! |
-| 🗺 3 xil xarita | Har bosqichda boshqa joy: katta **Hovuz zali**, past shiftli **Yerto'la** (beton ustunlar, quvurlar), tor **Kanalizatsiya tunneli** (bitta qatordan sakraysan). 1→Hovuz, 2→Yerto'la, 3→Tunnel, 4→Hovuz... |
+| 🎙 Ratsiya | Tugmani bosib turib gapiring (4 soniyagacha, 22 kHz sifat) — do'stlar eshitadi. Lekin 16 m ichidagi monstr ham eshitadi! |
+| 🗺 4 xil xarita | Har bosqichda boshqa joy: katta **Hovuz zali**, past shiftli **Yerto'la** (beton ustunlar, quvurlar), tor **Kanalizatsiya tunneli** (bitta qatordan sakraysan), sirpanchiq **Muz hovuz**. 1 Hovuz, 2 Yerto'la, 3 Tunnel, 4 Muz, 5 Hovuz, 6 Yerto'la, 7 Muz, 8 Tunnel, 9 Muz, 10 Hovuz |
 | 🔓 Qutqarish | Ushlangan o'yinchi qafasga tushadi (rangli nur uzoqdan ko'rinadi). Tirik do'st qafas yonida 1.2 soniya tursa — u qaytadi (2.5 s himoya bilan). Qutqarish shovqin chiqaradi! |
 | ✏️ Chat | O'yin ichida yozma chat (tez iboralar bilan). Ushlanganlar ham yozadi. Kompyuterda Enter |
 | 🟢 Online | Menyuda: hozir online, o'ynayotganlar, jami kirganlar va "sen ham kir!" xabarlari. Bot /start xabarida ham. Jami son bot profilining qisqa tavsifida saqlanadi (`👥 N kishi o'ynagan`) |
@@ -44,6 +44,13 @@ ulgurmasang, seni ushlab olib o'yindan chiqarib yuboradi. Keyin tirik qolgan do'
 | 🎩 Kiyimlar | 9 ta yutuq bilan ochiladigan bosh kiyim/niqob + 2 ta Telegram Stars bilan (narxi `bot.js` dagi `SHOP` da). Yutuqlar Telegram bulutida saqlanadi |
 | ⚙️ Sozlamalar | Grafika (past/o'rta/yuqori), mikrofonni o'chirish, do'stlar ovozini o'chirish, o'yin ovozi |
 | 🗺 Har gal yangi | Har o'yinda platformalar, kalitlar, yoriqlar boshqacha joylashadi |
+| 🎭 Taqlidchi | 6-7-bosqichda va 8-bosqichdan: binafsha 6 ko'zli monstr. Do'stlaringizning ratsiyadagi haqiqiy ovozini (yoki soxta tovushlarni) qorong'idan qo'yadi, keyin pistirmada kutadi. Farqi: ratsiya chirsillashi yo'q va ovoz bir tomondan keladi |
+| 🔢 Kodli qulf | 3, 5, 7, 9-bosqichlarda: kalitlardan keyin eshik kod so'raydi. 4 raqam devorlarga yozilgan — fonarik bilan 11 m dan qarasangiz topiladi. Noto'g'ri kod — qulf chinqiradi (monstrlar eshitadi) |
+| 🧊 Muz hovuz | 4, 7, 9-bosqich: suv o'rnida sirpanchiq muz. Yurish chirsillaydi (sekin yursangiz jim), yupqa (qoramtir, yoriq) muz 0.45 s da sinadi. Teshikdan butun muzga CHIQ bilan chiqiladi |
+| 💀 Jimjitlik | Bitta jon (qafas va tumor yo'q), HUD yashirin, fonarik 40% kuchsiz va tezroq tugaydi. Reytingda +3 qiyinlik darajasi qadar bonus |
+| 🏆 Reyting | Haftalik va umumiy top-20 (o'yinda) va top-10 (botda `/top`). Ball: bosqich → qiyinlik → Jimjitlik → vaqt. Telegram foydalanuvchisi `initData` bilan tekshiriladi |
+| 😱 Qo'rquv | Ovdagi monstr suyaklarini shaqirlatadi, qidirayotgani hidlaydi, boshi keskin burilib qarsillaydi. Ushlanganda kamera monstr yuziga otiladi (jumpscare). Chiroq chaqnaganda ba'zan oldingizda sharpa turadi, uzoqda "kuzatuvchi" paydo bo'lib yo'qoladi, quloq ostida shivirlash. Xavf oshgan sari ekranda plyonka donasi |
+| 🇷🇺 Rus tili | Sozlamalarda O'zbek / Русский. Telegram tili rus (yoki uk/be/kk) bo'lsa o'zi ruscha ochiladi. Bot ham ruscha javob beradi |
 
 ## Fayllar
 
@@ -53,6 +60,8 @@ Hamma fayl bitta papkada (telefondan GitHub'ga bir martada yuklash oson bo'lishi
 |---|---|
 | `package.json` | `npm start` (hech qanday kutubxona o'rnatilmaydi) |
 | `server.js`, `ws.js`, `bot.js` | Server: sahifa + WebSocket xonalar + Telegram bot (Node 18+) |
+| `db.js` | Reyting: Upstash Redis (bepul). Sozlanmasa — server xotirasida (deploy'da o'chadi) |
+| `i18n.js` | Rus tili tarjimalari |
 | `index.html`, `style.css`, `main.js` | Menyu, lobbi, Telegram integratsiyasi |
 | `game.js`, `models.js`, `textures.js` | 3D sahna (Three.js), o'yinchi, monstr, effektlar |
 | `audio.js`, `input.js`, `net.js`, `config.js` | Ovozlar, boshqaruv, aloqa, server manzili |
@@ -125,6 +134,16 @@ E = tosh, C = kamera (1-shaxs / 3-shaxs), F = fonarik, V (bosib turing) = ratsiy
 | `JUMP_V`, `RUN` | 7.6, 5.6 | Sakrash kuchi va yugurish tezligi |
 
 `NOISE = { ... }` — har bir tovush monstrlarga necha metrdan eshitilishi.
+
+## 🏆 Reytingni doimiy saqlash (Upstash, bepul)
+
+Upstash bo'lmasa ham reyting ishlaydi, lekin Render har safar qayta ishga tushganda (deploy, uxlab qolish) natijalar o'chadi.
+
+1. https://upstash.com → **Sign up** (Google yoki GitHub bilan).
+2. **Create Database** → nomi `sukunat`, turi **Redis**, region — Render serveringizga yaqin (masalan Frankfurt) → **Create**.
+3. Baza sahifasida pastga tushib **REST API** bo'limidan `UPSTASH_REDIS_REST_URL` va `UPSTASH_REDIS_REST_TOKEN` ni nusxalang.
+4. Render → servisingiz → **Environment** → **Add Environment Variable**: ikkalasini qo'shing → **Save Changes** (servis o'zi qayta ishga tushadi).
+5. Tekshirish: `https://sizning-servis.onrender.com/top` ochilganda `"db":true` ko'rinadi.
 
 ## O'yinni GitHub Pages'da, serverni Render'da saqlash
 

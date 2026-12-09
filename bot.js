@@ -32,9 +32,11 @@ async function api(method, body, timeoutMs = 15000) {
   return r.json();
 }
 
-// ---------- Statistika (server beradi) ----------
+// ---------- Statistika va reyting (server beradi) ----------
 let statsSource = () => null;
 export function setStatsSource(fn) { statsSource = fn; }
+let topSource = async () => ({ rows: [] });
+export function setTopSource(fn) { topSource = fn; }
 const SHORT = (n) => `🕯 Ko'r monstrlar hovuzi — 1-4 kishilik online horror. 👥 ${n} kishi o'ynagan`;
 
 // Jami son bot profilidagi qisqa tavsifda saqlanadi (Render fayllarni o'chirsa ham yo'qolmaydi)
@@ -102,7 +104,8 @@ export async function handleUpdate(u) {
   if (msg.successful_payment) {
     let title = 'kiyim';
     try { title = SHOP[JSON.parse(msg.successful_payment.invoice_payload).item]?.title || title; } catch {}
-    try { await api('sendMessage', { chat_id: msg.chat.id, text: `✨ Rahmat! ${title} o'yinda ochildi. "Kiyimlar" bo'limidan kiyib oling.` }); } catch {}
+    const ruP = /^(ru|uk|be|kk)/.test(msg.from?.language_code || '');
+    try { await api('sendMessage', { chat_id: msg.chat.id, text: ruP ? `✨ Спасибо! ${title} открыто в игре. Наденьте в разделе «Одежда».` : `✨ Rahmat! ${title} o'yinda ochildi. "Kiyimlar" bo'limidan kiyib oling.` }); } catch {}
     return;
   }
   if (typeof msg.text !== 'string') return;
@@ -117,25 +120,34 @@ export async function handleUpdate(u) {
     } catch {}
     return;
   }
+  const ru = /^(ru|uk|be|kk)/.test(msg.from?.language_code || '');
+  if (base === '/top') return sendTop(msg.chat.id, ru);
   if (base !== '/start' && base !== '/play') return;
   const room = /^[A-Z]{4}$/.test(payload || '') ? payload : '';
   const st = statsSource();
   let live = '';
   if (st) {
-    live = `\n\n🟢 Hozir online: <b>${st.on}</b> · 🎮 O'ynayapti: <b>${st.pl}</b>\n👥 Jami <b>${st.tot}</b> kishi hovuzga tushgan.`;
-    if (st.wait > 0) live += `\n⚡ <b>${st.wait}</b> kishi tezkor o'yinda sherik kutyapti — sen ham kir!`;
+    live = ru
+      ? `\n\n🟢 Сейчас онлайн: <b>${st.on}</b> · 🎮 Играют: <b>${st.pl}</b>\n👥 Всего в бассейне побывало: <b>${st.tot}</b>.`
+      : `\n\n🟢 Hozir online: <b>${st.on}</b> · 🎮 O'ynayapti: <b>${st.pl}</b>\n👥 Jami <b>${st.tot}</b> kishi hovuzga tushgan.`;
+    if (st.wait > 0) live += ru ? `\n⚡ <b>${st.wait}</b> чел. ждут напарника в быстрой игре — заходи!` : `\n⚡ <b>${st.wait}</b> kishi tezkor o'yinda sherik kutyapti — sen ham kir!`;
+    else if (ru) live += st.pl > 0 ? '\nЗаходи — не оставляй их одних!' : '\nЗайди первым и позови друзей!';
     else live += st.pl > 0 ? '\nSen ham kir — ular yolg\'iz qolmasin!' : '\nBirinchi bo\'lib kir va do\'stlaringni chaqir!';
   }
-  const text = room
-    ? `🕯 Do'sting seni <b>${room}</b> xonasiga chaqiryapti.\n\nUlar ko'r... lekin hammasini eshitadi. Suvga tegma.`
-    : "🕯 <b>SUKUNAT</b> — 1-4 kishilik horror o'yin.\n\nQorong'i hovuz, yerto'la va tunnel. Ko'r monstrlar faqat <b>tovushni</b> eshitadi.\nFonarik bilan yo'l top, kalitlarni yig' va chiqib ket.\n\nSuvga tushib ketsang — tezda chiq. Ular shamoldek tez." + live;
+  const text = ru
+    ? room
+      ? `🕯 Друг зовёт тебя в комнату <b>${room}</b>.\n\nОни слепы... но слышат всё. Не трогай воду.`
+      : '🕯 <b>SUKUNAT</b> — хоррор для 1-4 игроков.\n\nТёмный бассейн, подвал, тоннель и ледяной бассейн. Слепые монстры слышат только <b>звук</b>.\nИщи путь с фонариком, собери ключи и выберись.\n\nУпал в воду — быстрее вылезай. Они быстры как ветер.\n\n🏆 Рейтинг: /top' + live
+    : room
+      ? `🕯 Do'sting seni <b>${room}</b> xonasiga chaqiryapti.\n\nUlar ko'r... lekin hammasini eshitadi. Suvga tegma.`
+      : "🕯 <b>SUKUNAT</b> — 1-4 kishilik horror o'yin.\n\nQorong'i hovuz, yerto'la, tunnel va muz hovuz. Ko'r monstrlar faqat <b>tovushni</b> eshitadi.\nFonarik bilan yo'l top, kalitlarni yig' va chiqib ket.\n\nSuvga tushib ketsang — tezda chiq. Ular shamoldek tez.\n\n🏆 Reyting: /top" + live;
   for (let i = 0; i < 3; i++) {
     try {
       await api('sendMessage', {
         chat_id: msg.chat.id,
         text,
         parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [[{ text: "🎮 O'ynash", web_app: { url: gameUrl(room) } }]] },
+        reply_markup: { inline_keyboard: [[{ text: ru ? '🎮 Играть' : "🎮 O'ynash", web_app: { url: gameUrl(room) } }]] },
       });
       return;
     } catch (e) {
@@ -145,12 +157,36 @@ export async function handleUpdate(u) {
   }
 }
 
+// /top — eng yaxshi 10 o'yinchi (hafta va umumiy)
+const esc = (t) => String(t).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+async function sendTop(chatId, ru) {
+  const medal = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
+  const DIFF = ['😌', '😐', '😈'];
+  const line = (r, i) => `${medal(i)} <b>${esc(r.n || '?')}</b> — ${r.l}${ru ? '-й ур.' : '-bosqich'} · ⏱ ${mmss(r.s || 0)} ${DIFF[r.d] || ''}${r.h ? ' 💀' : ''}`;
+  let text;
+  try {
+    const [w, a] = await Promise.all([topSource('week'), topSource('all')]);
+    const block = (title, rows) => `<b>${title}</b>\n` + (rows.length ? rows.map(line).join('\n') : ru ? 'Пока пусто — будь первым!' : "Hali bo'sh — birinchi bo'l!");
+    text = block(ru ? '📅 Эта неделя' : '📅 Shu hafta', w.rows) + '\n\n' + block(ru ? '🏆 За всё время' : '🏆 Barcha vaqt', a.rows);
+  } catch {
+    text = ru ? 'Рейтинг сейчас недоступен' : 'Reyting hozir ishlamayapti';
+  }
+  try {
+    await api('sendMessage', {
+      chat_id: chatId, text, parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: [[{ text: ru ? '🎮 Побить рекорд' : '🎮 Rekordni yangilash', web_app: { url: gameUrl('') } }]] },
+    });
+  } catch {}
+}
+
 async function setup() {
   const me = await api('getMe');
   if (!me.ok) throw new Error('Token xato: ' + me.description);
   bot.username = me.result.username;
   console.log('[bot] @' + bot.username);
-  await api('setMyCommands', { commands: [{ command: 'start', description: "O'yinni ochish" }, { command: 'paysupport', description: "To'lov bo'yicha yordam" }] });
+  await api('setMyCommands', { commands: [{ command: 'start', description: "O'yinni ochish" }, { command: 'top', description: '🏆 Reyting' }, { command: 'paysupport', description: "To'lov bo'yicha yordam" }] });
+  await api('setMyCommands', { language_code: 'ru', commands: [{ command: 'start', description: 'Открыть игру' }, { command: 'top', description: '🏆 Рейтинг' }, { command: 'paysupport', description: 'Помощь с оплатой' }] });
   if (!APP_URL) return false;
   await api('setChatMenuButton', { menu_button: { type: 'web_app', text: "O'ynash", web_app: { url: gameUrl('') } } });
   const r = await api('setWebhook', { url: APP_URL + bot.hookPath, secret_token: bot.secret, allowed_updates: ['message', 'pre_checkout_query'] });

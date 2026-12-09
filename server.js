@@ -6,12 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptUpgrade } from './ws.js';
 import { Room } from './room.js';
-import { bot, startBot, handleUpdate, publicConfig, setStatsSource, loadTotal, saveTotal } from './bot.js';
+import { bot, startBot, handleUpdate, publicConfig, setStatsSource, loadTotal, saveTotal, setTopSource } from './bot.js';
+import { submitScore, topScores, scoreOf, dbOn } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = __dirname;
 // serverning o'z fayllari brauzerga berilmaydi
-const PRIVATE = new Set(['server.js', 'ws.js', 'bot.js', 'package.json', 'README.md']);
+const PRIVATE = new Set(['server.js', 'ws.js', 'bot.js', 'db.js', 'package.json', 'README.md']);
 const PORT = Number(process.env.PORT) || 3000;
 
 const MIME = {
@@ -43,6 +44,25 @@ const server = http.createServer((req, res) => {
     if (url.searchParams.get('hi') === '1') countVisitor(v, url.searchParams.get('u'));
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify(liveStats()));
+  }
+  if (p === '/top') {
+    // reyting: ?b=week|all&u=<o'yinchi belgisi>
+    const b = url.searchParams.get('b') === 'week' ? 'week' : 'all';
+    const u = String(url.searchParams.get('u') || '').slice(0, 40);
+    topScores(b, u)
+      .then((r) => json(res, 200, r))
+      .catch(() => json(res, 500, { rows: [], err: 'db' }));
+    return;
+  }
+  if (p === '/score' && req.method === 'POST') {
+    readBody(req, (m) => {
+      const r = acceptScore(m || {});
+      if (!r) return json(res, 400, { ok: false });
+      submitScore(r.uid, r.info, r.score)
+        .then(() => json(res, 200, { ok: true, uid: r.uid }))
+        .catch(() => json(res, 500, { ok: false }));
+    });
+    return;
   }
   if (p === '/invoice' && req.method === 'POST') {
     // Telegram Stars: kiyim sotib olish uchun to'lov havolasi
@@ -121,6 +141,48 @@ function newCode() {
     if (!rooms.has(c)) return c;
   }
 }
+
+// ---------- Reyting ----------
+function json(res, code, obj) {
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+  res.end(JSON.stringify(obj));
+}
+function readBody(req, cb) {
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 8000) req.destroy(); });
+  req.on('end', () => { try { cb(JSON.parse(body || '{}')); } catch { cb(null); } });
+}
+
+// Telegram foydalanuvchisini tekshirish (initData imzosi bot tokeni bilan)
+function verifyInitData(initData) {
+  const token = process.env.BOT_TOKEN;
+  if (!token || typeof initData !== 'string' || !initData) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash) return null;
+  params.delete('hash');
+  const dcs = [...params.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
+  const h = crypto.createHmac('sha256', secret).update(dcs).digest('hex');
+  if (h.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(h), Buffer.from(hash))) return null;
+  if (Date.now() / 1000 - (Number(params.get('auth_date')) || 0) > 7 * 86400) return null;
+  try { return JSON.parse(params.get('user') || 'null'); } catch { return null; }
+}
+
+const scoreAt = new Map();
+function acceptScore(m) {
+  const l = m.l | 0, s = m.s | 0, d = m.d | 0, h = !!m.h;
+  if (l < 1 || l > 10 || d < 0 || d > 2 || s < l * 15 || s > 99999) return null;
+  const user = verifyInitData(m.initData);
+  const uid = user?.id ? 'tg:' + user.id : 'v:' + String(m.vid || '').replace(/[^\w-]/g, '').slice(0, 20);
+  if (uid === 'v:') return null;
+  const now = Date.now();
+  if (now - (scoreAt.get(uid) || 0) < 3000) return null;
+  scoreAt.set(uid, now);
+  const name = cleanName(m.name || user?.first_name || 'Mehmon');
+  return { uid, score: scoreOf(l, s, d, h), info: { n: name, l, s, d, h: h ? 1 : 0, v: user ? 1 : 0, t: Math.floor(now / 1000) } };
+}
+setTopSource((b) => topScores(b, '', 10));
 
 function cleanName(n) {
   const s = String(n || '').replace(/[<>&"'`\n\r\t]/g, '').trim().slice(0, 16);

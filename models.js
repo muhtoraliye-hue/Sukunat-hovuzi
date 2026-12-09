@@ -94,9 +94,13 @@ export function posePlayer(m, phase, spd, mode, t) {
 // ---------- Monstr: ko'r, gorilladek bukchaygan, uzun qo'lli, ho'l qora teri ----------
 // kind: 'blind' — ko'r (qizil ko'zlar), 'seer' — Ko'ruvchi (oqish teri, bitta katta ko'z, uzunroq)
 export function makeMonster(kind = 'blind') {
-  const seer = kind === 'seer';
+  const seer = kind === 'seer', mimic = kind === 'mimic';
   const g = new THREE.Group();
-  const skin = seer ? M({ color: 0x9c978a, roughness: 0.5, metalness: 0.05 }) : M({ color: 0x272622, roughness: 0.32, metalness: 0.12 });   // ho'l, yaltiroq teri
+  const skin = seer
+    ? M({ color: 0x9c978a, roughness: 0.5, metalness: 0.05 })
+    : mimic
+      ? M({ color: 0x4d564a, roughness: 0.4, metalness: 0.08 })
+      : M({ color: 0x272622, roughness: 0.32, metalness: 0.12 }); // ho'l, yaltiroq teri
   const bone = M({ color: 0x45423a, roughness: 0.6 });
   const mouthM = M({ color: 0x3a0606, roughness: 0.9 });
   const toothM = M({ color: 0xe6dfc6, roughness: 0.3 });
@@ -126,6 +130,21 @@ export function makeMonster(kind = 'blind') {
     v.scale.set(1.3, 0.6, 1.0);
     v.position.set(0, 0.2 + Math.sin(t * Math.PI) * 0.33, -0.75 + t * 1.25);
     body.add(v);
+    // umurtqadan chiqib turgan o'tkir suyak tikanlar
+    if (i % 2 === 0 || i === 9) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.12 + Math.sin(t * Math.PI) * 0.2, 5), bone);
+      sp.position.set(0, 0.28 + Math.sin(t * Math.PI) * 0.33 + 0.08, -0.75 + t * 1.25);
+      sp.rotation.x = -0.5;
+      body.add(sp);
+    }
+  }
+  // yaralar (to'q qizil dog'lar)
+  const sore = M({ color: 0x4a0a08, roughness: 0.25 });
+  for (const [x, y, z, r] of [[0.32, 0.3, 0.1, 0.07], [-0.28, 0.05, -0.3, 0.05], [0.12, 0.42, -0.2, 0.06], [-0.4, 0.2, 0.35, 0.045]]) {
+    const so = new THREE.Mesh(new THREE.SphereGeometry(r, 7, 5), sore);
+    so.position.set(x, y, z);
+    so.scale.set(1, 0.5, 1);
+    body.add(so);
   }
   // qovurg'alar
   for (let i = 0; i < 5; i++) {
@@ -153,9 +172,27 @@ export function makeMonster(kind = 'blind') {
   // ko'zlar: qorong'ida qizil yonib turadi (lekin ko'rmaydi — faqat eshitadi)
   _redGlow ||= glowTexture('255,40,20');
   _seerGlow ||= glowTexture('255,240,190');
-  const eyeMat = new THREE.MeshBasicMaterial({ color: seer ? 0xfff3b8 : 0xff2a14, transparent: true, opacity: 1, fog: false });
-  const eyeGlowMat = new THREE.SpriteMaterial({ map: seer ? _seerGlow : _redGlow, color: seer ? 0xfff0c0 : 0xff3018, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 1, fog: false });
+  _mimicGlow ||= glowTexture('190,80,255');
   const eyeGlows = [];
+  const eyeMat = new THREE.MeshBasicMaterial({ color: seer ? 0xfff3b8 : mimic ? 0xc070ff : 0xff2a14, transparent: true, opacity: 1, fog: false });
+  const eyeGlowMat = new THREE.SpriteMaterial({ map: seer ? _seerGlow : mimic ? _mimicGlow : _redGlow, color: seer ? 0xfff0c0 : mimic ? 0xc78bff : 0xff3018, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 1, fog: false });
+  if (mimic) {
+    // Taqlidchi: boshida tartibsiz 6 ta binafsha ko'z
+    for (const [x, y, r] of [[-0.12, 0.1, 0.03], [0.11, 0.12, 0.034], [-0.05, 0.17, 0.022], [0.04, 0.03, 0.02], [-0.15, 0.0, 0.018], [0.16, 0.02, 0.022]]) {
+      const pit = new THREE.Mesh(new THREE.SphereGeometry(r * 1.6, 8, 6), M({ color: 0x0c0c0a, roughness: 1 }));
+      pit.scale.set(1.2, 0.8, 0.5);
+      pit.position.set(x, y, 0.27);
+      head.add(pit);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), eyeMat);
+      eye.position.set(x, y, 0.29);
+      head.add(eye);
+    }
+    const gl = new THREE.Sprite(eyeGlowMat);
+    gl.position.set(0, 0.09, 0.34);
+    gl.scale.set(0.6, 0.45, 1);
+    head.add(gl);
+    eyeGlows.push(gl);
+  }
   if (seer) {
     // Ko'ruvchi: peshonasida bitta katta ko'z
     const pit = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), M({ color: 0x0c0c0a, roughness: 1 }));
@@ -171,7 +208,7 @@ export function makeMonster(kind = 'blind') {
     head.add(gl);
     eyeGlows.push(gl);
   }
-  for (const sx of seer ? [] : [-1, 1]) {
+  for (const sx of seer || mimic ? [] : [-1, 1]) {
     const pit = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), M({ color: 0x0c0c0a, roughness: 1 }));
     pit.scale.set(1.5, 0.6, 0.5);
     pit.position.set(sx * 0.1, 0.08, 0.27);
@@ -210,8 +247,43 @@ export function makeMonster(kind = 'blind') {
     tt.position.set(Math.sin(a) * 0.15, 0.03, 0.14 + Math.cos(a) * 0.17);
     jaw.add(tt);
   }
+  // ikkinchi qator ichki tishlar
+  for (let i = 0; i < 7; i++) {
+    const tt = new THREE.Mesh(toothGeo, toothM);
+    const a = (i / 6 - 0.5) * 1.8;
+    tt.position.set(Math.sin(a) * 0.09, 0.02, 0.1 + Math.cos(a) * 0.1);
+    tt.scale.setScalar(0.8);
+    jaw.add(tt);
+  }
+  // uzun til — jag'dan osilib, chayqalib turadi
+  const tongue = new THREE.Group();
+  tongue.position.set(0, 0.02, 0.18);
+  jaw.add(tongue);
+  const tongueM = M({ color: 0x5a1418, roughness: 0.25 });
+  const tg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.36, 7), tongueM);
+  tg1.position.set(0, -0.15, 0.08);
+  tg1.rotation.x = 0.5;
+  tongue.add(tg1);
+  const tip = new THREE.Group();
+  tip.position.set(0, -0.31, 0.17);
+  tongue.add(tip);
+  const tg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.035, 0.3, 7), tongueM);
+  tg2.position.y = -0.14;
+  tip.add(tg2);
+  // so'lak iplari
+  const droolM = new THREE.MeshStandardMaterial({ color: 0xa9b8a8, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.45 });
+  const drool = [];
+  for (const [x, z] of [[-0.09, 0.22], [0.07, 0.26], [0.13, 0.18]]) {
+    const d = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.012, 1, 5), droolM);
+    d.geometry.translate(0, -0.5, 0);
+    d.position.set(x, -0.02, z);
+    d.scale.y = 0.2;
+    jaw.add(d);
+    drool.push(d);
+  }
   // oyoq-qo'llar: oldingilari uzun va yo'g'on (qo'llarda yuradi)
-  const clawGeo = new THREE.ConeGeometry(0.022, 0.16, 5);
+  const clawGeo = new THREE.ConeGeometry(0.022, 0.2, 5);
+  const fingerGeo = new THREE.CylinderGeometry(0.022, 0.03, 0.26, 5);
   const limb = (len1, len2, r, claws) => {
     const upper = new THREE.Group();
     const um = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.75, len1, 9), skin);
@@ -224,16 +296,27 @@ export function makeMonster(kind = 'blind') {
     const lm = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.75, r * 0.5, len2, 9), skin);
     lm.position.y = -len2 / 2;
     lower.add(lm);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(r * 2.6, 0.06, r * 2.4), skin);
-    hand.position.set(0, -len2, 0.05);
-    lower.add(hand);
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(r * 1.05, 8, 6), skin);
+    palm.scale.set(1.2, 0.45, 1.1);
+    palm.position.set(0, -len2, 0.03);
+    lower.add(palm);
+    // uzun, bo'g'imli barmoqlar — o'rgimchakdek
+    const fingers = [];
     for (let c = 0; c < claws; c++) {
+      const f = new THREE.Group();
+      const a = (c - (claws - 1) / 2) * 0.32;
+      f.position.set(Math.sin(a) * r * 0.9, -len2, 0.05 + Math.cos(a) * r * 0.7);
+      f.rotation.set(1.25, a * 0.8, 0);
+      const fm = new THREE.Mesh(fingerGeo, skin);
+      fm.position.y = 0.13;
+      f.add(fm);
       const claw = new THREE.Mesh(clawGeo, toothM);
-      claw.rotation.x = Math.PI / 2;
-      claw.position.set((c - (claws - 1) / 2) * r * 0.7, -len2, 0.1 + r * 1.6);
-      lower.add(claw);
+      claw.position.y = 0.33;
+      f.add(claw);
+      lower.add(f);
+      fingers.push(f);
     }
-    return { upper, lower };
+    return { upper, lower, fingers };
   };
   const FL = limb(0.8, 0.85, 0.12, 4), FR = limb(0.8, 0.85, 0.12, 4);
   const HL = limb(0.6, 0.7, 0.13, 3), HR = limb(0.6, 0.7, 0.13, 3);
@@ -244,7 +327,7 @@ export function makeMonster(kind = 'blind') {
   FL.b = [-0.55, 0.5, 0]; FR.b = [-0.55, 0.5, Math.PI];
   HL.b = [-0.6, 1.1, Math.PI]; HR.b = [-0.6, 1.1, 0];
   body.add(FL.upper, FR.upper, HL.upper, HR.upper);
-  g.userData = { body, neck, head, jaw, torso, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8, eyeMat, eyeGlowMat, eyeGlows, seer };
+  g.userData = { body, neck, head, jaw, torso, tongue, tip, drool, limbs: [FL, FR, HL, HR], bodyY: 1.32, torsoY: 0.8, eyeMat, eyeGlowMat, eyeGlows, seer, mimic, seed: Math.random() * 100, tw: { t: 0, y: 0, z: 0 } };
   if (seer) g.scale.set(1.12, 1.5, 1.2);
   else g.scale.setScalar(1.3);
   return g;
@@ -264,6 +347,7 @@ export const HATS = {
   skull: { icon: '💀', name: 'Bosh suyagi', ach: 'hunter' },
   horns: { icon: '😈', name: 'Shayton shoxlari', stars: 25 },
   halo: { icon: '😇', name: 'Nur halqasi', stars: 25 },
+  candle: { icon: '🕯', name: 'Sham', ach: 'silent' },
 };
 
 export function addHat(model, hat) {
@@ -368,6 +452,17 @@ export function addHat(model, hat) {
       ring.rotation.x = Math.PI / 2;
       break;
     }
+    case 'candle': {
+      // boshdagi sham: mum, erigan tomchilar va kichik olov
+      const wax = M({ color: 0xe9e0c8, roughness: 0.9 });
+      mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.03, 16), dark, 0, 0.06, 0);
+      mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.2, 10), wax, 0, 0.17, 0);
+      mesh(new THREE.SphereGeometry(0.022, 6, 5), wax, 0.045, 0.12, 0.01);
+      mesh(new THREE.SphereGeometry(0.018, 6, 5), wax, -0.04, 0.09, 0.02);
+      const flame = mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffc35a, fog: false }), 0, 0.31, 0);
+      flame.scale.set(0.8, 1.6, 0.8);
+      break;
+    }
   }
   head.add(g);
   model.userData.hat = g;
@@ -375,41 +470,81 @@ export function addHat(model, hat) {
 }
 
 // s: 0 uxlash, 1 sergak, 2 ov, 3 qidiruv, 4 qaytish, 5 patrul, 6 yeyish
+// Monstr harakati: qaltirash, keskin bosh burish, til va so'lak — qo'rqinchli
+const hash = (x) => {
+  const v = Math.sin(x * 127.1 + 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
 export function poseMonster(m, t, phase, spd, s) {
   const u = m.userData;
   const walk = Math.min(1, spd / 2.5);
   const run = Math.min(1, spd / 12);
-  const amp = 0.22 + run * 0.6;
+  const amp = 0.22 + run * 0.75;
+  // ovda oyoqlar tartibsiz, o'rgimchakdek tez
+  const jitter = s === 2 ? Math.sin(t * 31 + u.seed) * 0.12 : 0;
   for (const L of u.limbs) {
     const p = phase + L.b[2];
-    L.upper.rotation.x = L.b[0] + Math.sin(p) * amp * walk;
+    L.upper.rotation.x = L.b[0] + Math.sin(p) * amp * walk + jitter;
+    L.upper.rotation.z = s === 2 ? Math.sin(p * 0.5 + u.seed) * 0.25 : 0;
     L.lower.rotation.x = L.b[1] + Math.max(0, Math.cos(p)) * 0.55 * walk;
+    // barmoqlar bukilib-yoziladi
+    if (L.fingers) {
+      const curl = s === 2 || s === 6 ? 0.9 + Math.sin(t * 14 + p) * 0.4 : s === 7 ? 0.2 + Math.sin(t * 2 + u.seed) * 0.15 : 0.55 + Math.sin(t * 1.5 + p) * 0.1;
+      for (const f of L.fingers) f.rotation.x = 1.25 - curl * 0.6;
+    }
   }
-  const breath = Math.sin(t * (s === 0 ? 1.3 : 2.6)) * 0.03;
+  const breath = Math.sin(t * (s === 0 ? 1.3 : s === 2 ? 7 : 2.6)) * (s === 2 ? 0.05 : 0.03);
   u.torso.scale.y = u.torsoY + breath;
-  u.body.position.y = u.bodyY - run * 0.2 + Math.abs(Math.sin(phase)) * 0.06 * walk + (s === 0 ? -0.15 : 0);
-  u.body.rotation.x = run * 0.22;
+  u.body.position.y = u.bodyY - run * 0.32 + Math.abs(Math.sin(phase)) * 0.06 * walk + (s === 0 ? -0.15 : 0);
+  u.body.rotation.x = run * 0.26 + (s === 1 ? -0.45 : 0); // sergaklanganda orqa oyoqlarga ko'tariladi
   u.body.rotation.z = Math.sin(phase) * 0.05 * walk;
   let nx = 0.15, hy = 0, hz = 0, jaw = 0.08;
   switch (s) {
     case 0: nx = 0.55; jaw = 0.02; hy = Math.sin(t * 0.4) * 0.15; break;
-    case 1: nx = -0.5; hz = Math.sin(t * 40) * 0.12; jaw = 0.95; break;
-    case 2: nx = 0.0; jaw = 0.5 + Math.sin(t * 18) * 0.15; hy = Math.sin(t * 9) * 0.05; break;
-    case 3: nx = 0.2 + Math.sin(t * 1.7) * 0.15; hy = Math.sin(t * 1.1) * 0.7; hz = Math.sin(t * 0.8) * 0.35; jaw = 0.15; break;
+    case 1: nx = -0.5; hz = Math.sin(t * 40) * 0.12; jaw = 1.25; break; // chinqiradi
+    case 2: nx = -0.05; jaw = 0.95 + Math.sin(t * 22) * 0.2; hy = Math.sin(t * 9) * 0.05; break; // og'zi katta ochiq
+    case 3: nx = 0.2 + Math.sin(t * 1.7) * 0.15 + Math.max(0, Math.sin(t * 7)) * 0.1; hy = Math.sin(t * 1.1) * 0.7; hz = Math.sin(t * 0.8) * 0.35; jaw = 0.15 + Math.abs(Math.sin(t * 16)) * 0.12; break; // hidlaydi, tishlari taqillaydi
     case 4: nx = 0.3; hy = Math.sin(t * 0.7) * 0.3; jaw = 0.05; break;
     case 5: nx = 0.18 + Math.sin(t * 1.3) * 0.1; hy = Math.sin(t * 0.9) * 0.55; hz = Math.sin(t * 0.6) * 0.25; jaw = 0.18; break;
-    case 6: nx = 0.75; jaw = 0.3 + Math.abs(Math.sin(t * 10)) * 0.65; hz = Math.sin(t * 13) * 0.1; break;
-    case 7: nx = 0.45; hy = Math.sin(t * 0.35) * 0.25; hz = 0.3; jaw = 0.0; break; // pistirma: qimirlamay kutadi
+    case 6: nx = 0.75; jaw = 0.3 + Math.abs(Math.sin(t * 10)) * 0.9; hz = Math.sin(t * 13) * 0.25; hy = Math.sin(t * 17) * 0.2; break;
+    case 7: nx = 0.4; hy = Math.sin(t * 0.25) * 0.2; hz = 2.3 + Math.sin(t * 0.5) * 0.15; jaw = 0.35; break; // pistirma: boshi teskari burilgan
   }
-  if (s === 7) u.body.position.y -= 0.28;
+  if (s === 7) u.body.position.y -= 0.3;
+  // keskin qaltirash: tasodifiy paytlarda bosh bir zumda burilib, qaytadi
+  const tw = u.tw;
+  const slot = Math.floor(t * 1.7 + u.seed);
+  if (slot !== tw.slot) {
+    tw.slot = slot;
+    const chance = s === 7 ? 0.25 : s === 0 ? 0.12 : 0.35;
+    if (hash(slot + u.seed) < chance) {
+      tw.t = 0.16;
+      tw.y = (hash(slot * 3.1) - 0.5) * 1.6;
+      tw.z = (hash(slot * 7.7) - 0.5) * 1.4;
+    }
+  }
+  if (tw.t > 0) {
+    tw.t -= 1 / 60;
+    hy += tw.y;
+    hz += tw.z;
+  }
+  const snap = tw.t > 0 ? 0.65 : 0.15;
   u.neck.rotation.x += (nx - u.neck.rotation.x) * 0.15;
-  u.head.rotation.y += (hy - u.head.rotation.y) * 0.15;
-  u.head.rotation.z += (hz - u.head.rotation.z) * 0.25;
+  u.head.rotation.y += (hy - u.head.rotation.y) * snap;
+  u.head.rotation.z += (hz - u.head.rotation.z) * (tw.t > 0 ? 0.65 : 0.25);
   u.jaw.rotation.x += (jaw - u.jaw.rotation.x) * 0.3;
+  // til va so'lak
+  if (u.tongue) {
+    u.tongue.rotation.x = 0.2 + Math.sin(t * 2.3 + u.seed) * 0.25 + (s === 2 ? 0.4 : 0);
+    u.tongue.rotation.z = Math.sin(t * 1.7 + u.seed) * 0.3;
+    u.tip.rotation.x = Math.sin(t * 3.1 + u.seed) * 0.5;
+    u.drool.forEach((d, i) => {
+      d.scale.y = 0.15 + (Math.sin(t * (0.6 + i * 0.23) + u.seed + i) * 0.5 + 0.5) * (s === 2 || s === 6 ? 0.6 : 0.35);
+    });
+  }
 }
 
 // ---------- Kalit ----------
-let _glow, _redGlow, _seerGlow;
+let _glow, _redGlow, _seerGlow, _mimicGlow;
 export function makeKey() {
   _glow ||= glowTexture('255,190,70');
   const g = new THREE.Group();

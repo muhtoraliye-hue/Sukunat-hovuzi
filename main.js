@@ -8,8 +8,10 @@ import { Voice } from './voice.js';
 import { SERVER_URL } from './config.js';
 import { mapForLevel } from './world.js';
 import { HATS } from './models.js';
+import { tr, LANG, setLang, translateDom } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
+translateDom(document.body);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const tg = window.Telegram?.WebApp?.initData !== undefined ? window.Telegram.WebApp : null;
 const inTelegram = !!(tg && tg.initData);
@@ -66,7 +68,7 @@ fetch('config.json')
     // server yo'q (masalan, oddiy hosting yoki ko'rib chiqish nusxasi) — faqat yolg'iz rejim
     if (SERVER_URL) return;
     document.body.classList.add('offline');
-    $('#net-state').textContent = "Bu nusxada server yo'q — faqat yolg'iz rejim. Online uchun serverga joylang.";
+    $('#net-state').textContent = tr("Bu nusxada server yo'q — faqat yolg'iz rejim. Online uchun serverga joylang.");
   });
 
 // ---------- Ism ----------
@@ -99,6 +101,8 @@ const ACH = {
   secret: 'Yashirin xonani oching',
   final: "10 bosqichning hammasini o'ting",
   hunter: "Monstr bo'lib g'alaba qiling",
+  code: "Devordagi 4 ta raqamning hammasini toping",
+  silent: "💀 Jimjitlik rejimida bosqichni o'ting",
 };
 const readJSON = (k, d) => { try { return JSON.parse(store.get(k) || '') ?? d; } catch { return d; } };
 let myCls = CLASSES[store.get('sk_cls')] ? store.get('sk_cls') : 'medic';
@@ -107,6 +111,7 @@ const achs = new Set(readJSON('sk_ach', []));
 const owned = new Set(readJSON('sk_own', []));
 const settings = {
   gfx: (() => { const g = parseInt(store.get('sk_gfx') ?? '', 10); return g >= 0 && g <= 2 ? g : input.touch ? 1 : 2; })(),
+  hard: store.get('sk_hard') === '1',
   mic: store.get('sk_mic') !== '0',
   hear: store.get('sk_hear') !== '0',
   vol: (() => { const v = parseInt(store.get('sk_vol') ?? '100', 10); return v >= 0 && v <= 100 ? v : 100; })(),
@@ -144,7 +149,7 @@ function unlockAch(id) {
   achs.add(id);
   saveProgress();
   const hat = Object.entries(HATS).find(([, v]) => v.ach === id);
-  const msg = `🏅 Yutuq: ${ACH[id]}` + (hat ? ` — ${hat[1].icon} ${hat[1].name} ochildi!` : '');
+  const msg = tr('🏅 Yutuq: ') + tr(ACH[id]) + (hat ? ` — ${hat[1].icon} ${tr(hat[1].name)} ` + tr('ochildi!') : '');
   if (game) hud.toast(msg, 'good');
   else toast(msg);
   sfx.chime();
@@ -167,7 +172,7 @@ function playerName() {
 let gtTimer;
 function toast(msg) {
   const el = $('#gtoast');
-  el.textContent = msg;
+  el.textContent = tr(msg);
   el.classList.add('on');
   clearTimeout(gtTimer);
   gtTimer = setTimeout(() => el.classList.remove('on'), 3200);
@@ -185,7 +190,7 @@ const hud = {
     const box = $('#toasts');
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
-    el.textContent = msg;
+    el.textContent = tr(msg);
     box.prepend(el);
     while (box.children.length > 3) box.lastChild.remove();
     setTimeout(() => el.classList.add('out'), 2600);
@@ -195,12 +200,12 @@ const hud = {
     const b = $('#banner');
     if (!title) { b.classList.remove('on'); return; }
     b.className = 'on ' + kind;
-    b.querySelector('h2').textContent = title;
-    b.querySelector('p').textContent = sub || '';
+    b.querySelector('h2').textContent = tr(title);
+    b.querySelector('p').textContent = tr(sub || '');
   },
   setPlayers(list) {
     $('#h-players').innerHTML = list
-      .map((p) => `<span class="pp s${p.status}" style="--c:${p.color}">${p.status === 1 ? '💀 ' : p.status === 2 ? '🚪 ' : p.status === 3 ? '😈 ' : ''}${esc(p.name)}${p.me ? ' (siz)' : ''}</span>`)
+      .map((p) => `<span class="pp s${p.status}" style="--c:${p.color}">${p.status === 1 ? '💀 ' : p.status === 2 ? '🚪 ' : p.status === 3 ? '😈 ' : ''}${esc(p.name)}${p.me ? tr(' (siz)') : ''}</span>`)
       .join('');
   },
   setTut(text, i, n) {
@@ -208,7 +213,7 @@ const hud = {
     el.classList.toggle('hidden', !text);
     if (text) {
       $('#tut-step').textContent = `${i}/${n}`;
-      $('#tut-text').textContent = text;
+      $('#tut-text').textContent = tr(text);
     }
   },
   setMonGrace(n) {
@@ -221,7 +226,7 @@ const hud = {
     const v = cd > 0 ? Math.ceil(cd) : 0;
     if (v === this._lunge) return;
     this._lunge = v;
-    $('#b-jump .lbl').textContent = v ? `⏳${v}` : 'HUJUM';
+    $('#b-jump .lbl').textContent = v ? `⏳${v}` : tr('HUJUM');
     $('#b-jump').classList.toggle('cool', v > 0);
   },
   setNoise(v) {
@@ -234,6 +239,36 @@ const hud = {
     if (Math.abs(v - this._danger) < 0.01) return;
     this._danger = v;
     $('#vignette').style.opacity = v.toFixed(3);
+    // plyonka donasi: xavf oshgan sari kuchayadi
+    $('#grain').style.opacity = (0.05 + v * 0.32).toFixed(3);
+  },
+  scare() {
+    const el = $('#scare');
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+  },
+  setCode(digits) {
+    const c = $('#c-code');
+    c.classList.toggle('hidden', !digits);
+    if (!digits) return;
+    this._code = digits;
+    $('#h-code').textContent = digits.map((d) => (d == null ? '_' : d)).join(' ');
+    if (!$('#keypad').classList.contains('hidden')) renderKeypad();
+  },
+  setKeypad(on, digits) {
+    if (digits) this._code = digits;
+    kpVal = '';
+    $('#keypad').classList.toggle('hidden', !on);
+    if (on) renderKeypad();
+  },
+  keypadBad() {
+    const k = $('#keypad');
+    k.classList.remove('bad');
+    void k.offsetWidth;
+    k.classList.add('bad');
+    kpVal = '';
+    renderKeypad();
   },
   pulse() {
     const v = $('#vignette');
@@ -289,7 +324,7 @@ const hud = {
     if (b === this._climb) return;
     this._climb = b;
     $('#b-jump').classList.toggle('climb', b);
-    $('#b-jump .lbl').textContent = b ? 'CHIQ' : 'SAKRA';
+    $('#b-jump .lbl').textContent = tr(b ? 'CHIQ' : 'SAKRA');
   },
   setSpectate(name, multi) {
     const key = name + '|' + multi;
@@ -297,7 +332,7 @@ const hud = {
     this._spec = key;
     $('#spec').classList.toggle('hidden', !name);
     $('#spec-name').textContent = name || '';
-    $('#spec-hint').textContent = multi ? (input.touch ? '' : '· sichqoncha: keyingisi') : '';
+    $('#spec-hint').textContent = multi ? (input.touch ? '' : tr('· sichqoncha: keyingisi')) : '';
     $('#b-next').classList.toggle('hidden', !(name && multi));
     $('#b-throw').classList.toggle('hidden', !!name);
     $('#b-jump').classList.toggle('hidden', !!name);
@@ -326,15 +361,76 @@ const hud = {
     this.setEdge(false);
     this.setTalk(false);
     this.setRescue(-1);
+    this.setCode(null);
+    this.setKeypad(false);
     $('#chatlog').innerHTML = '';
   },
 };
 
+// ---------- Kodli qulf klaviaturasi ----------
+let kpVal = '';
+function renderKeypad() {
+  $('#kp-disp').textContent = (kpVal + '____').slice(0, 4);
+  const d = hud._code;
+  const known = d ? d.map((x, i) => (x == null ? null : `#${i + 1}=${x}`)).filter(Boolean) : [];
+  $('#kp-known').textContent = known.length ? tr('Topilgan: ') + known.join('  ') : tr('Raqamlar devorlarda — fonarik bilan qarang');
+}
+function kpPress(k) {
+  if (!game || $('#keypad').classList.contains('hidden')) return;
+  sfx.click();
+  haptic('light');
+  if (k === 'del') kpVal = kpVal.slice(0, -1);
+  else if (k === 'ok') {
+    if (kpVal.length === 4) conn?.send({ t: 'code', c: kpVal });
+    else hud.toast('🔢 4 ta raqam tering', '');
+  } else if (/^\d$/.test(k) && kpVal.length < 4) kpVal += k;
+  renderKeypad();
+}
+$('#keypad').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]');
+  if (b) kpPress(b.dataset.k);
+});
+// kompyuterda: klaviatura raqamlari (signal tugmalari o'rniga)
+addEventListener('keydown', (e) => {
+  if (!game || $('#keypad').classList.contains('hidden') || e.target.tagName === 'INPUT') return;
+  let k = null;
+  if (/^\d$/.test(e.key)) k = e.key;
+  else if (e.key === 'Backspace') k = 'del';
+  else if (e.key === 'Enter') k = 'ok';
+  if (!k) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  kpPress(k);
+}, true);
+
+// ---------- Plyonka donasi (shovqinli tekstura) ----------
+(() => {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 160;
+    const g = c.getContext('2d');
+    const img = g.createImageData(160, 160);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.random() * 255;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = Math.random() < 0.5 ? 0 : 30 + Math.random() * 60;
+    }
+    g.putImageData(img, 0, 0);
+    $('#grain').style.backgroundImage = `url(${c.toDataURL()})`;
+  } catch {}
+})();
+
 // ---------- Ekranlar ----------
+let langPending = false;
 function show(name) {
+  if (name === 'menu' && langPending) {
+    langPending = false;
+    location.reload();
+    return;
+  }
   screen = name;
   if (name === 'menu') voice.release();
-  for (const id of ['menu', 'lobby', 'end', 'wardrobe']) $('#' + id).classList.toggle('hidden', id !== name);
+  for (const id of ['menu', 'lobby', 'end', 'wardrobe', 'top']) $('#' + id).classList.toggle('hidden', id !== name);
   if (name !== 'game') $('#settings').classList.add('hidden');
   const ing = name === 'game';
   document.body.classList.toggle('ingame', ing);
@@ -348,7 +444,7 @@ function show(name) {
 
 function loading(on, text = 'Ulanmoqda...') {
   $('#loading').classList.toggle('hidden', !on);
-  $('#loading p').textContent = text;
+  $('#loading p').textContent = tr(text);
 }
 
 function renderLobby() {
@@ -358,31 +454,34 @@ function renderLobby() {
   for (let i = 0; i < 4; i++) {
     const p = room.players[i];
     if (p) {
-      const badge = [p.away ? '📡 uzildi' : '', p.id === room.host ? '👑 host' : '', p.id === myId ? 'siz' : ''].filter(Boolean).join(' · ');
+      const badge = [p.away ? tr('📡 uzildi') : '', p.id === room.host ? tr('👑 host') : '', p.id === myId ? tr('siz') : ''].filter(Boolean).join(' · ');
       const icons = `${CLASSES[p.cls]?.icon || ''}${p.hat && p.hat !== 'none' ? HATS[p.hat]?.icon || '' : ''}`;
-      slots.push(`<div class="slot" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)} <span class="ico">${icons}</span><span class="badge">${badge}</span></div>`);
-    } else slots.push(`<div class="slot empty">bo'sh joy...</div>`);
+      slots.push(`<div class="slot" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)} <span class="ico">${icons}</span><span class="badge">${esc(badge)}</span></div>`);
+    } else slots.push(`<div class="slot empty">${tr("bo'sh joy...")}</div>`);
   }
   $('#l-players').innerHTML = slots.join('');
   const host = room.host === myId;
   $('#b-start').disabled = !host || room.state !== 'lobby';
-  $('#b-start').textContent = host ? `▶ BOSHLASH (${room.players.length}/4)` : 'Host boshlashini kuting...';
-  $('#l-hint').textContent = room.pub ? "Tezkor o'yin: boshqa o'yinchilar ham qo'shilishi mumkin" : "Kodni do'stlaringizga yuboring · 1–4 kishi";
+  $('#b-start').textContent = host ? tr('▶ BOSHLASH') + ` (${room.players.length}/4)` : tr('Host boshlashini kuting...');
+  $('#l-hint').textContent = tr(room.pub ? "Tezkor o'yin: boshqa o'yinchilar ham qo'shilishi mumkin" : "Kodni do'stlaringizga yuboring · 1–4 kishi");
   for (const b of document.querySelectorAll('#l-diff [data-d]')) {
     b.classList.toggle('on', Number(b.dataset.d) === (room.diff ?? 1));
     b.disabled = !host;
   }
   const hunt = room.mode === 'hunt';
   $('#l-diffnote').textContent = hunt
-    ? "😈 Bittangiz monstr bo'lasiz (tasodifiy). U ko'r — faqat tovushni ko'radi. Odamlar kalitlarni yig'ib qochadi."
-    : host ? "Qiyinlikni siz tanlaysiz · 10 bosqich" : `Qiyinlik: ${DIFF_NAMES[room.diff ?? 1]} · 10 bosqich`;
+    ? tr("😈 Bittangiz monstr bo'lasiz (tasodifiy). U ko'r — faqat tovushni ko'radi. Odamlar kalitlarni yig'ib qochadi.")
+    : host ? tr("Qiyinlikni siz tanlaysiz · 10 bosqich") : tr('Qiyinlik: ') + tr(DIFF_NAMES[room.diff ?? 1]) + tr(' · 10 bosqich');
+  renderHard($('#l-hard'), !!room.hard);
+  $('#l-hard').disabled = !host;
+  $('#l-hard').classList.toggle('hidden', hunt);
   for (const b of document.querySelectorAll('#l-mode [data-mode]')) {
     b.classList.toggle('on', b.dataset.mode === (room.mode || 'coop'));
     b.disabled = !host;
   }
   if (host && hunt && room.players.length < 2) {
     $('#b-start').disabled = true;
-    $('#b-start').textContent = 'Kamida 2 kishi kerak';
+    $('#b-start').textContent = tr('Kamida 2 kishi kerak');
   }
   renderCls();
   autoDeadline = room.autoIn != null && room.state === 'lobby' ? Date.now() + room.autoIn * 1000 : 0;
@@ -393,7 +492,7 @@ function updateAuto() {
   const el = $('#l-auto');
   if (!autoDeadline) { el.textContent = ''; return; }
   const s = Math.max(0, Math.ceil((autoDeadline - Date.now()) / 1000));
-  el.textContent = `⏱ O'yin ${s} soniyada o'zi boshlanadi`;
+  el.textContent = tr(`⏱ O'yin ${s} soniyada o'zi boshlanadi`);
 }
 setInterval(updateAuto, 250);
 
@@ -502,7 +601,7 @@ function onMsg(m) {
       loading(false);
       if (game && game.world.seed === m.seed) game.applySync(m, false);
       else {
-        beginGame({ seed: m.seed, players: m.players, level: m.level, diff: m.diff, mode: m.mode, mon: m.mon, tut: m.tut }, true);
+        beginGame({ seed: m.seed, players: m.players, level: m.level, diff: m.diff, mode: m.mode, mon: m.mon, tut: m.tut, hard: !!m.hard && m.mode !== 'hunt' && !m.tut }, true);
         game.applySync(m, true);
       }
       break;
@@ -515,7 +614,9 @@ function onMsg(m) {
         hud.banner(`✅ ${m.done}-BOSQICH O'TILDI`, m.next >= 10 ? `Keyingisi — oxirgi, eng dahshatli bosqich: ${mapForLevel(m.next).name}...` : `Tayyorlaning: ${m.next}-bosqich — ${mapForLevel(m.next).name}`, 'win');
         sfx.chime();
         haptic('success');
+        if (m.hard) unlockAch('silent');
       }
+      submitScore(m.done, m.secs, m.diff, m.hard);
       break;
     case 'err':
       loading(false);
@@ -548,6 +649,7 @@ function ensureRenderer() {
 }
 
 function applyGfx() {
+  document.body.classList.toggle('gfx0', settings.gfx === 0);
   if (!renderer) return;
   const dpr = devicePixelRatio || 1;
   renderer.setPixelRatio(settings.gfx === 0 ? Math.min(dpr, 0.85) : settings.gfx === 1 ? Math.min(dpr, input.touch ? 1.25 : 1.5) : Math.min(dpr, 2));
@@ -568,14 +670,16 @@ function beginGame(m, resumed = false) {
   document.body.classList.toggle('monmode', isMon);
   document.body.classList.toggle('tutmode', !!m.tut);
   document.body.classList.toggle('nomic', !settings.mic);
+  document.body.classList.toggle('hardmode', !!m.hard);
   game = new Game({ renderer, conn, myId, start: m, input, sfx, hud, haptic, voice, gfx: settings.gfx, onAch: unlockAch });
   if (isMon) hud.setLunge(0);
   if (!resumed) {
-    const L = m.level || 1, nk = game.world.keys.length, dn = DIFF_NAMES[m.diff ?? 1], mn = game.world.mapName;
+    const L = m.level || 1, nk = game.world.keys.length, dn = tr(DIFF_NAMES[m.diff ?? 1]), mn = tr(game.world.mapName);
     const monName = m.players.find((p) => p.id === m.mon)?.name || '?';
     if (m.tut) hud.banner("📚 O'RGANISH", "Yuqoridagi ko'rsatmalarga amal qiling. Monstr ushlasa — qaytadan boshlaysiz", 'intro');
     else if (isMon) hud.banner('😈 SIZ — MONSTR', `${mn}. Ko'rmaysiz — faqat tovush to'lqinlarini sezasiz. Odamlarni suvda yoki platforma chetida ushlang!`, 'dead');
     else if (m.mode === 'hunt') hud.banner(`😈 MONSTR — ${monName}`, `${mn}. U ko'r, lekin har bir shovqinni ko'radi. ${nk} ta kalitni yig'ib qoching!`, 'dead');
+    else if (m.hard && L === 1) hud.banner('💀 JIMJITLIK', `${mn} · ${dn} · Bitta jon. Ekranda hech narsa yo'q. Faqat siz va qorong'ilik...`, 'dead');
     else if (L === 1) hud.banner('SUKUNAT', `1-bosqich · ${mn} · ${dn} · ${nk} ta kalitni toping`, 'intro');
     else if (L >= 10) hud.banner('10-BOSQICH', `${mn}. Oxirgi va eng dahshatlisi. ${game.world.monsters.length} ta monstr...`, 'dead');
     else hud.banner(`${L}-BOSQICH · ${mn.toUpperCase()}`, `${dn} · ${nk} ta kalit · ${game.world.monsters.length} ta monstr`, 'intro');
@@ -596,7 +700,7 @@ function stopGame() {
   input.reset();
   sfx.ambience(false);
   sfx.duck(1);
-  document.body.classList.remove('monmode', 'tutmode');
+  document.body.classList.remove('monmode', 'tutmode', 'hardmode');
   if (document.pointerLockElement) document.exitPointerLock?.();
   if (inTelegram && tg.isFullscreen) {
     try { tg.exitFullscreen(); } catch {}
@@ -609,7 +713,7 @@ function onEnd(m) {
     endPending = false;
     stopGame();
     const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, '0');
-    const dn = DIFF_NAMES[m.diff ?? 1];
+    const dn = tr(DIFF_NAMES[m.diff ?? 1]) + (m.hard ? ' · 💀' : '');
     if (m.tut) {
       $('#end').className = 'screen ' + (m.win ? 'win' : 'lose');
       $('#e-title').textContent = m.win ? "O'RGANISH TUGADI 🎓" : "O'RGANISH TO'XTADI";
@@ -628,6 +732,8 @@ function onEnd(m) {
       if (iAmMon && m.monWin) unlockAch('hunter');
     } else if (m.final) {
       unlockAch('final');
+      if (m.hard) unlockAch('silent');
+      submitScore(m.level || 10, m.secs, m.diff, m.hard);
       $('#end').className = 'screen final';
       $('#e-title').textContent = "NURLI YO'L ✨";
       $('#e-sub').textContent = `10 bosqichning hammasidan o'tdingiz! · ${dn} · Vaqt: ${mm}:${ss}`;
@@ -639,9 +745,11 @@ function onEnd(m) {
       $('#e-sub').textContent = `${m.level || 1}-bosqichgacha yetdingiz · ${dn} · Vaqt: ${mm}:${ss}`;
     }
     $('#e-list').innerHTML = m.res
-      .map((r) => `<div class="slot" style="--c:${r.color}"><span class="dot"></span>${esc(r.name)}<span class="badge">${r.mon ? '😈 monstr' : r.escaped ? '🚪 qutuldi' : '💀 ushlandi'}</span></div>`)
+      .map((r) => `<div class="slot" style="--c:${r.color}"><span class="dot"></span>${esc(r.name)}<span class="badge">${tr(r.mon ? '😈 monstr' : r.escaped ? '🚪 qutuldi' : '💀 ushlandi')}</span></div>`)
       .join('');
-    $('#b-again').textContent = conn?.online ? 'Lobbiga qaytish' : "Qayta o'ynash";
+    $('#e-title').textContent = tr($('#e-title').textContent);
+    $('#e-sub').textContent = tr($('#e-sub').textContent);
+    $('#b-again').textContent = tr(conn?.online ? 'Lobbiga qaytish' : "Qayta o'ynash");
     show('end');
   }, 600);
 }
@@ -649,14 +757,14 @@ function onEnd(m) {
 function goBack() {
   sfx.click();
   if (screen === 'game') return confirmLeave();
-  if (screen === 'wardrobe') return show('menu');
+  if (screen === 'wardrobe' || screen === 'top') return show('menu');
   if (screen === 'lobby' || screen === 'end') return leave();
 }
 
 let leaveAsk = 0;
 function confirmLeave() {
   if (inTelegram && tg.showConfirm) {
-    try { tg.showConfirm("O'yindan chiqasizmi?", (ok) => ok && leave()); return; } catch {}
+    try { tg.showConfirm(tr("O'yindan chiqasizmi?"), (ok) => ok && leave()); return; } catch {}
   }
   // brauzerda (va iframe ichida) confirm() ishlamasligi mumkin — ikki marta bosish
   if (Date.now() - leaveAsk < 2500) return leave();
@@ -695,8 +803,8 @@ for (const b of document.querySelectorAll('[data-d]')) {
     if (b.closest('#l-diff') && room && room.host === myId) conn?.send({ t: 'diff', d: myDiff });
   });
 }
-tap('#b-quick', () => { const c = online(); c.send({ t: 'quick' }); c.send({ t: 'diff', d: myDiff }); });
-tap('#b-create', () => { const c = online(); c.send({ t: 'create' }); c.send({ t: 'diff', d: myDiff }); });
+tap('#b-quick', () => { const c = online(); c.send({ t: 'quick' }); c.send({ t: 'diff', d: myDiff }); c.send({ t: 'hard', on: settings.hard }); });
+tap('#b-create', () => { const c = online(); c.send({ t: 'create' }); c.send({ t: 'diff', d: myDiff }); c.send({ t: 'hard', on: settings.hard }); });
 tap('#b-join', () => {
   const code = $('#code').value.trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) return toast('Kod 4 ta harfdan iborat');
@@ -711,7 +819,24 @@ function startSolo(tut) {
   conn.send({ t: 'hello', name: playerName(), cls: myCls, hat: myHat });
   conn.send({ t: 'create' });
   conn.send({ t: 'diff', d: tut ? 0 : myDiff });
+  conn.send({ t: 'hard', on: !tut && settings.hard });
 }
+
+// ---------- 💀 Jimjitlik (bitta jon, HUD yo'q) ----------
+function renderHard(el, on) {
+  el.classList.toggle('on', on);
+  el.textContent = tr(on ? "💀 Jimjitlik: YOQILGAN (bitta jon, HUD yo'q)" : "💀 Jimjitlik rejimi: o'chiq");
+}
+renderHard($('#hard-menu'), settings.hard);
+tap('#hard-menu', () => {
+  settings.hard = !settings.hard;
+  store.set('sk_hard', settings.hard ? '1' : '0');
+  renderHard($('#hard-menu'), settings.hard);
+  if (settings.hard) toast("💀 Jimjitlik: bitta jon, ekranda hech narsa yo'q, fonarik kuchsiz. Reytingda katta bonus!");
+});
+tap('#l-hard', () => {
+  if (room && room.host === myId) conn?.send({ t: 'hard', on: !room.hard });
+});
 tap('#b-solo', () => startSolo(false));
 tap('#b-tut', () => startSolo(true));
 if (!store.get('sk_tutdone')) $('#b-tut').classList.add('hot');
@@ -720,7 +845,7 @@ tap('#b-start', () => conn?.send({ t: 'start' }));
 // ---------- Rol tanlash (menyu va lobbi) ----------
 function renderCls() {
   for (const b of document.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === myCls);
-  for (const el of document.querySelectorAll('.cls-desc')) el.textContent = `${CLASSES[myCls].icon} ${CLASSES[myCls].name}: ${CLASSES[myCls].desc}`;
+  for (const el of document.querySelectorAll('.cls-desc')) el.textContent = `${CLASSES[myCls].icon} ${tr(CLASSES[myCls].name)}: ${tr(CLASSES[myCls].desc)}`;
 }
 renderCls();
 for (const b of document.querySelectorAll('[data-cls]')) {
@@ -751,12 +876,12 @@ function renderWardrobe() {
   box.innerHTML = Object.entries(HATS)
     .map(([id, h]) => {
       const un = hatUnlocked(id);
-      const need = h.stars ? (canBuy ? `⭐ ${h.stars} Stars` : "⭐ Faqat Telegram ichida") : h.ach ? `🔒 ${ACH[h.ach]}` : '';
+      const need = h.stars ? (canBuy ? `⭐ ${h.stars} Stars` : tr("⭐ Faqat Telegram ichida")) : h.ach ? `🔒 ${tr(ACH[h.ach])}` : '';
       return `<button class="witem${un ? '' : ' locked'}${id === myHat ? ' on' : ''}" data-hat="${id}">
-        <span class="wi">${h.icon}</span><b>${esc(h.name)}</b><small>${un ? (id === myHat ? '✅ Kiyilgan' : 'Kiyish') : esc(need)}</small></button>`;
+        <span class="wi">${h.icon}</span><b>${esc(tr(h.name))}</b><small>${un ? tr(id === myHat ? '✅ Kiyilgan' : 'Kiyish') : esc(need)}</small></button>`;
     })
     .join('');
-  $('#w-count').textContent = `🏅 Yutuqlar: ${[...achs].filter((a) => ACH[a]).length}/${Object.keys(ACH).length}`;
+  $('#w-count').textContent = tr('🏅 Yutuqlar: ') + `${[...achs].filter((a) => ACH[a]).length}/${Object.keys(ACH).length}`;
   $('#b-ward-n').textContent = myHat !== 'none' ? HATS[myHat].icon : '🎩';
 }
 renderWardrobe();
@@ -775,7 +900,7 @@ $('#w-grid').addEventListener('click', (e) => {
   }
   const h = HATS[id];
   if (h.stars) buy(id);
-  else toast(`🔒 Ochish uchun: ${ACH[h.ach]}`);
+  else toast(tr('🔒 Ochish uchun: ') + tr(ACH[h.ach]));
 });
 async function buy(id) {
   if (!inTelegram || !tg.openInvoice) return toast("Stars bilan sotib olish faqat Telegram ichida ishlaydi");
@@ -793,7 +918,7 @@ async function buy(id) {
         store.set('sk_hat', id);
         sendProfile();
         renderWardrobe();
-        toast(`✨ ${HATS[id].icon} ${HATS[id].name} sizniki!`);
+        toast(`✨ ${HATS[id].icon} ${tr(HATS[id].name)} ` + tr('sizniki!'));
         sfx.chime();
         haptic('success');
       } else if (status === 'failed') toast("To'lov amalga oshmadi");
@@ -810,9 +935,9 @@ tap('#w-back', () => show('menu'));
 function renderSettings() {
   for (const b of document.querySelectorAll('#gfx-seg [data-gfx]')) b.classList.toggle('on', Number(b.dataset.gfx) === settings.gfx);
   $('#set-mic').classList.toggle('on', settings.mic);
-  $('#set-mic').textContent = settings.mic ? '🎙 Yoqilgan' : "🔇 O'chirilgan";
+  $('#set-mic').textContent = tr(settings.mic ? '🎙 Yoqilgan' : "🔇 O'chirilgan");
   $('#set-hear').classList.toggle('on', settings.hear);
-  $('#set-hear').textContent = settings.hear ? '🔊 Eshitaman' : "🔇 O'chirilgan";
+  $('#set-hear').textContent = tr(settings.hear ? '🔊 Eshitaman' : "🔇 O'chirilgan");
   $('#set-vol').value = settings.vol;
   $('#set-vol-v').textContent = settings.vol + '%';
 }
@@ -822,6 +947,7 @@ function openSettings() {
   if (document.pointerLockElement) document.exitPointerLock?.();
 }
 renderSettings();
+applyGfx();
 for (const b of document.querySelectorAll('#gfx-seg [data-gfx]')) {
   b.addEventListener('click', () => {
     sfx.click();
@@ -861,7 +987,7 @@ tap('#b-leave', () => leave());
 tap('#b-invite', () => {
   if (!room) return;
   const link = inviteLink(room.code);
-  const text = `🕯 SUKUNAT: men bilan o'yna! Xona kodi: ${room.code}`;
+  const text = tr("🕯 SUKUNAT: men bilan o'yna! Xona kodi: ") + room.code;
   if (inTelegram) {
     try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`); return; } catch {}
   }
@@ -910,6 +1036,66 @@ $('#b-chat').addEventListener('click', openChat);
 
 // ---------- "Hozir online / jami kirganlar" (menyuda) ----------
 const HTTP_BASE = SERVER_URL ? SERVER_URL.replace(/^ws/, 'http').replace(/\/ws\/?$/, '') : '';
+
+// ---------- 🏆 Reyting ----------
+const myUid = () => store.get('sk_uid') || (tgUser?.id ? 'tg:' + tgUser.id : 'v:' + VID);
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+async function submitScore(l, s, d, h) {
+  if (!l || !(s >= l * 15)) return;
+  try {
+    const r = await fetch(HTTP_BASE + '/score', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ initData: tg?.initData || '', vid: VID, name: playerName(), l, s, d: d | 0, h: !!h }),
+    });
+    const j = await r.json();
+    if (j.uid) store.set('sk_uid', j.uid);
+  } catch {}
+}
+let topBoard = 'week';
+async function renderTop() {
+  for (const b of document.querySelectorAll('#top-tabs [data-b]')) b.classList.toggle('on', b.dataset.b === topBoard);
+  const list = $('#top-list');
+  list.innerHTML = `<div class="trow empty">${tr('Yuklanmoqda...')}</div>`;
+  $('#top-me').textContent = '';
+  const board = topBoard;
+  try {
+    const r = await fetch(HTTP_BASE + `/top?b=${board}&u=${encodeURIComponent(myUid())}`, { cache: 'no-store' });
+    const j = await r.json();
+    if (board !== topBoard) return;
+    const medal = ['🥇', '🥈', '🥉'];
+    const row = (x, i) => `<div class="trow${x.me ? ' me' : ''}"><span class="rk">${medal[i] || i + 1}</span><span class="nm">${esc(x.n || '?')}${x.h ? ' 💀' : ''}</span><span class="lv">${x.l || 1}/10</span><span>${['😌', '😐', '😈'][x.d] || ''}</span><span class="tm">${mmss(x.s || 0)}</span></div>`;
+    list.innerHTML = (j.rows || []).length ? j.rows.map(row).join('') : `<div class="trow empty">${tr("Hali hech kim yo'q — birinchi bo'ling! 🕯")}</div>`;
+    const me = j.mine;
+    $('#top-me').textContent = me ? tr(`Sizning o'rningiz: ${me.rank}`) + (me.l ? ` · ${me.l}/10 · ${mmss(me.s || 0)}` : '') : tr("Bosqichdan o'ting — reytingga tushasiz");
+  } catch {
+    list.innerHTML = `<div class="trow empty">${tr("Server bilan aloqa yo'q")}</div>`;
+  }
+}
+tap('#b-top', () => { show('top'); renderTop(); });
+tap('#top-back', () => show('menu'));
+for (const b of document.querySelectorAll('#top-tabs [data-b]')) {
+  b.addEventListener('click', () => {
+    sfx.click();
+    topBoard = b.dataset.b;
+    renderTop();
+  });
+}
+
+// ---------- Til (O'zbek / Русский) ----------
+for (const b of document.querySelectorAll('#lang-seg [data-lang]')) {
+  b.classList.toggle('on', b.dataset.lang === LANG);
+  b.addEventListener('click', () => {
+    if (b.dataset.lang === LANG) return;
+    sfx.click();
+    setLang(b.dataset.lang);
+    if (game) {
+      langPending = true;
+      for (const x of document.querySelectorAll('#lang-seg [data-lang]')) x.classList.toggle('on', x === b);
+      toast(b.dataset.lang === 'ru' ? 'Язык сменится после выхода в меню' : "Til menyuga chiqqanda almashadi");
+    } else location.reload();
+  });
+}
 let hiPending = !store.get('sk_seen');
 if (hiPending && tg?.CloudStorage && tg.isVersionAtLeast?.('6.9')) {
   // boshqa telefonda kirgan bo'lsa ham qayta sanalmasin
@@ -952,7 +1138,7 @@ function showLiveMsg() {
   const el = $('#lv-msg');
   el.classList.remove('in');
   void el.offsetWidth;
-  el.textContent = m[liveI % m.length];
+  el.textContent = tr(m[liveI % m.length]);
   el.classList.add('in');
 }
 function renderLive(st) {
@@ -980,7 +1166,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- Ishga tushirish ----------
 show('menu');
-$('#net-state').textContent = inTelegram ? `Salom, ${tgUser?.first_name || "o'yinchi"}!` : '';
+$('#net-state').textContent = inTelegram ? tr('Salom, ') + `${tgUser?.first_name || tr("o'yinchi")}!` : '';
 const lastSess = (() => { try { return JSON.parse(store.get('sk_sess') || 'null'); } catch { return null; } })();
 if (/^[A-Z]{4}$/.test(startRoom)) {
   online().send({ t: 'join', code: startRoom });

@@ -1,6 +1,6 @@
 // SUKUNAT — o'yin xonasi: monstrlar AI, shovqin, ushlash, kalitlar, eshik.
 // Node serverda ham, brauzerda (yolg'iz rejim) ham bir xil ishlaydi.
-import { C, NOISE, CLIENT_NOISES, WATER_NOISES, generateWorld, collideXZ, staticBlocked, groundAt, rng, platformAt, inCabin } from './world.js';
+import { C, NOISE, CLIENT_NOISES, WATER_NOISES, ICE_Y, generateWorld, collideXZ, staticBlocked, groundAt, rng, platformAt, inCabin, iceIndex } from './world.js';
 
 // Qiyinlik: 0 Oson, 1 Odatiy, 2 Dahshat (monstr tezligi va eshitishi)
 export const DIFFS = [
@@ -210,6 +210,8 @@ export class Room {
     this.level = 1;
     this.mode = 'coop'; // 'coop' — hamkorlik, 'hunt' — bitta o'yinchi monstr
     this.tut = false;   // o'rganish rejimi (faqat yolg'iz)
+    this.hard = false;  // "Jimjitlik": bitta jon, ekranda hech narsa yo'q
+    this.voiceMem = []; // Taqlidchi uchun: oxirgi ratsiya ovozlari
   }
   get size() { return this.players.size; }
   joinError() {
@@ -244,7 +246,7 @@ export class Room {
   }
   sendRoom() {
     this.broadcast({
-      t: 'room', code: this.code, host: this.hostId, state: this.state, pub: this.pub, diff: this.diff, level: this.level, mode: this.mode,
+      t: 'room', code: this.code, host: this.hostId, state: this.state, pub: this.pub, diff: this.diff, level: this.level, mode: this.mode, hard: this.hard,
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, away: !!p.away, cls: p.cls, hat: p.hat })),
       autoIn: this.autoAt ? Math.max(0, Math.ceil((this.autoAt - Date.now()) / 1000)) : null,
     });
@@ -268,7 +270,8 @@ export class Room {
     const p = this.players.get(id);
     if (!p || !this.world || (this.state !== 'play' && this.state !== 'ending' && this.state !== 'between')) return;
     p.send({
-      t: 'sync', seed: this.seed, level: this.level, diff: this.diff, mode: this.mode, mon: this.monId || null, tut: this.tut,
+      t: 'sync', seed: this.seed, level: this.level, diff: this.diff, mode: this.mode, mon: this.monId || null, tut: this.tut, hard: this.hard,
+      ice: [...this.world.iceBroken], code: this.codeFound, keysDone: this.keysDone,
       players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, cls: q.cls, hat: q.hat, x: r2(q.x), y: r2(q.y), z: r2(q.z), st: this.pst(q), cx: q.cage?.x, cz: q.cage?.z })),
       keys: this.keyOwner.map(Boolean), n: this.keysTaken, door: this.doorOpen, piles: this.pileTaken,
       collapsed: [...this.collapsed].map((v, i) => (v ? i : -1)).filter((i) => i >= 0),
@@ -320,7 +323,7 @@ export class Room {
     this.seed = seed;
     const hunt = this.mode === 'hunt' && this.players.size >= 2 && !this.tut;
     // "Monstr o'yinchi": bitta raund, xarita tasodifiy (Hovuz / Yerto'la / Tunnel)
-    if (hunt) level = 1 + Math.floor(this.R() * 3);
+    if (hunt) level = 1 + Math.floor(this.R() * 4);
     this.hunt = hunt;
     this.level = level;
     if (level === 1 || hunt) this.runStart = Date.now();
@@ -331,7 +334,12 @@ export class Room {
     this.monSearch = C.MON_SEARCH * (1 + 0.03 * (L - 1)) * Math.min(D.speed, 1.15);
     this.monPatrol = C.MON_PATROL * (1 + 0.05 * (L - 1)) * Math.min(D.speed, 1.2);
     this.monWalk = C.MON_WALK * Math.min(D.speed, 1.15);
-    this.hearMul = D.hear * (1 + 0.04 * (L - 1));
+    const H = this.hard && !hunt && !this.tut;
+    if (H) {
+      this.monRun *= 1.08;
+      this.monSearch *= 1.08;
+    }
+    this.hearMul = D.hear * (1 + 0.04 * (L - 1)) * (H ? 1.15 : 1);
     this.catchR = C.CATCH_R + D.catch;
     this.patrolAll = L >= 6;
     this.world = generateWorld(seed, level);
@@ -348,6 +356,11 @@ export class Room {
     this.xTaken = this.world.secret.items.map(() => false);
     this.silverOwner = null;
     this.secretOpen = false;
+    // kodli qulf (faqat hamkorlikda)
+    this.codeLock = !!this.world.code && !hunt && !this.tut;
+    this.codeFound = this.codeLock ? [false, false, false, false] : null;
+    this.keysDone = false;
+    this.codeAt = -9;
     this.pending = [];
     this.time = 0;
     this.startedAt = Date.now();
@@ -365,7 +378,7 @@ export class Room {
     this.monsters = wm.map((m, i) => ({
       i, kind: m.kind || 'blind', x: m.x, z: m.z, ry: -Math.PI / 2, home: { x: m.x, z: m.z },
       state: hunt ? 'patrol' : 'sleep', t: 0, spd: 0, path: [], pi: 0, target: null, searchC: null, stuckT: 0, lx: m.x, lz: m.z, mem: [],
-      ctrl: hunt ? this.monId : null, eatUntil: 0, lookT: 0, seeId: null,
+      ctrl: hunt ? this.monId : null, eatUntil: 0, lookT: 0, seeId: null, mimicT: 20 + this.R() * 12,
     }));
     // tasodifiy hodisalar: 2-bosqichdan (o'rganishda yo'q)
     this.nextEvent = this.tut || (level < 2 && !hunt) ? Infinity : 50 + this.R() * 25;
@@ -384,7 +397,7 @@ export class Room {
     }
     this.state = 'play';
     this.broadcast({
-      t: 'start', seed, level, diff: this.diff, mode: hunt ? 'hunt' : 'coop', mon: this.monId, tut: this.tut,
+      t: 'start', seed, level, diff: this.diff, mode: hunt ? 'hunt' : 'coop', mon: this.monId, tut: this.tut, hard: H,
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, cls: p.cls, hat: p.hat, x: p.x, z: p.z, amulet: !!p.amulet })),
     });
     this.sendRoom();
@@ -417,6 +430,13 @@ export class Room {
       if (this.state === 'lobby') this.sendRoom();
       return;
     }
+    if (m.t === 'hard') {
+      if (id === this.hostId && this.state === 'lobby') {
+        this.hard = !!m.on;
+        this.sendRoom();
+      }
+      return;
+    }
     if (m.t === 'diff') {
       const d = num(m.d) | 0;
       if (id === this.hostId && this.state === 'lobby' && d >= 0 && d < DIFFS.length && d !== this.diff) {
@@ -447,6 +467,11 @@ export class Room {
       p.voiceAt = now;
       const rate = [8000, 16000, 22050].includes(m.r) ? m.r : 8000;
       this.team(p, { t: 'voice', id, name: p.name, color: p.color, data: m.data, r: rate }, true);
+      // Taqlidchi eslab qoladi
+      if (!p.mon) {
+        this.voiceMem.push({ id, name: p.name, data: m.data, rate });
+        if (this.voiceMem.length > 6) this.voiceMem.shift();
+      }
       if (this.state === 'play' && p.alive && !p.hidden) this.noise('voice', p.x, p.z, id);
       return;
     }
@@ -486,9 +511,34 @@ export class Room {
         this.keysTaken++;
         this.broadcast({ t: 'ev', e: 'key', k, id, n: this.keysTaken });
         if (this.keysTaken >= this.world.keys.length && !this.doorOpen) {
-          this.doorOpen = true;
-          this.broadcast({ t: 'ev', e: 'door' });
-          this.noise('door', 0, C.EXIT_EDGE + 1.5, null);
+          if (this.codeLock) {
+            // kalitlar yig'ildi, lekin eshik kodli qulf bilan
+            this.keysDone = true;
+            this.broadcast({ t: 'ev', e: 'locked' });
+          } else this.openDoor();
+        }
+        break;
+      }
+      case 'digit': {
+        // o'yinchi devordagi raqamni fonarik bilan topdi
+        const i = num(m.i) | 0;
+        const sp = this.codeLock && this.world.code.spots[i];
+        if (!sp || this.codeFound[i] || Math.hypot(p.x - sp.x, p.z - sp.z) > 15) break;
+        this.codeFound[i] = true;
+        this.broadcast({ t: 'ev', e: 'digit', i, d: this.world.code.digits[i], id, name: p.name });
+        break;
+      }
+      case 'code': {
+        if (!this.codeLock || !this.keysDone || this.doorOpen || p.z > C.EXIT_EDGE + 1) break;
+        if (this.time - this.codeAt < 1.2) break;
+        this.codeAt = this.time;
+        const c = String(m.c || '').replace(/\D/g, '').slice(0, 4);
+        if (c === this.world.code.digits.join('')) {
+          this.broadcast({ t: 'ev', e: 'codeok', id, name: p.name });
+          this.openDoor();
+        } else {
+          this.broadcast({ t: 'ev', e: 'codebad', id, name: p.name });
+          this.noise('codebad', 0, C.Z_END + 2, null);
         }
         break;
       }
@@ -647,6 +697,49 @@ export class Room {
     }
   }
 
+  openDoor() {
+    this.doorOpen = true;
+    this.broadcast({ t: 'ev', e: 'door' });
+    this.noise('door', 0, C.EXIT_EDGE + 1.5, null);
+  }
+
+  // Muz xarita: yupqa muz ustida turgan o'yinchi ostidan muz sinadi
+  tickIce(dt) {
+    const I = this.world.ice;
+    if (!I) return;
+    for (const p of this.players.values()) {
+      if (!p.alive || Math.abs(p.y - ICE_Y) > 0.06) { p.iceT = 0; continue; }
+      const i = iceIndex(this.world, p.x, p.z);
+      if (i < 0 || !I.weak[i] || this.world.iceBroken.has(i)) { p.iceT = 0; continue; }
+      p.iceT = (p.iceT || 0) + dt;
+      if (p.iceT < 0.45) continue;
+      p.iceT = 0;
+      this.world.iceBroken.add(i);
+      const cx = I.x0 + ((i % I.nx) + 0.5) * I.cs, cz = I.z0 + (Math.floor(i / I.nx) + 0.5) * I.cs;
+      this.broadcast({ t: 'ev', e: 'icebreak', i });
+      this.noise('icebreak', cx, cz, null);
+    }
+  }
+
+  // Taqlidchi: do'stlaringiz ovozini (yoki soxta tovushlarni) qorong'idan qayta qo'yadi, keyin pistirmada kutadi
+  tickMimic(m, dt) {
+    m.mimicT -= dt;
+    if (m.mimicT > 0 || m.state === 'sleep' || m.state === 'eat' || m.state === 'hunt' || m.state === 'alert') return;
+    const near = [...this.players.values()].filter((p) => p.alive && Math.hypot(p.x - m.x, p.z - m.z) < 40);
+    if (!near.length) { m.mimicT = 4; return; }
+    m.mimicT = 22 + this.R() * 18;
+    const clip = this.voiceMem.length && this.R() < 0.8 ? this.voiceMem[Math.floor(this.R() * this.voiceMem.length)] : null;
+    if (clip) this.broadcast({ t: 'ev', e: 'mimic', m: m.i, id: clip.id, name: clip.name, data: clip.data, r: clip.rate });
+    else {
+      const fakes = ['chime', 'splash', 'steps', 'radio'];
+      const names = [...this.players.values()].map((p) => p.name);
+      this.broadcast({ t: 'ev', e: 'mimic', m: m.i, k: fakes[Math.floor(this.R() * fakes.length)], name: names[Math.floor(this.R() * names.length)] });
+    }
+    // ovoz kelgan joy yonidagi platforma chetida pistirmada kutadi
+    m.searchC = { x: m.x, z: m.z };
+    this.startLurk(m);
+  }
+
   throwStone(p, m) {
     if (!Array.isArray(m.o) || !Array.isArray(m.v)) return;
     let [x, y, z] = m.o.map(num);
@@ -662,9 +755,9 @@ export class Room {
       if (cz !== z) vz = 0;
       x = cx; z = cz;
       const g = groundAt(this.world, x, z, this.collapsed);
-      const surf = g === 0 ? 0 : C.WATER_Y;
+      const surf = g === 0 ? 0 : g === ICE_Y ? ICE_Y : C.WATER_Y;
       if (y <= surf) {
-        this.pending.push({ at: this.time + t, k: g === 0 ? 'stoneDry' : 'stone', x, z });
+        this.pending.push({ at: this.time + t, k: g === 0 ? 'stoneDry' : g === ICE_Y ? 'stoneIce' : 'stone', x, z });
         return;
       }
       if (y > this.world.ceil - 0.2) { y = this.world.ceil - 0.2; vy = -Math.abs(vy) * 0.3; }
@@ -680,7 +773,7 @@ export class Room {
       const mo = this.monsters[0], mp = mo && this.players.get(mo.ctrl);
       if (mp && Math.hypot(mo.x - x, mo.z - z) <= (k === 'siren' ? 1e9 : Math.min(r, 60))) mp.send({ t: 'ev', e: 'heard', k, x: r2(x), z: r2(z), id: by || null });
     }
-    if (WATER_NOISES.includes(k) || k === 'stoneDry' || k === 'door') {
+    if (WATER_NOISES.includes(k) || k === 'stoneDry' || k === 'stoneIce' || k === 'door') {
       this.broadcast({ t: 'ev', e: 'noise', k, x: r2(x), z: r2(z), id: by });
     }
     // Aqlli monstrlar: o'yinchi qayoqqa ketayotganini taxmin qiladi va qurshab oladi
@@ -761,7 +854,7 @@ export class Room {
       this.silverOwner = null;
       this.broadcast({ t: 'ev', e: 'silverdrop' });
     }
-    if (p.amulet || this.tut) {
+    if ((p.amulet && !this.hard) || this.tut) {
       // tumor qutqaradi (o'rganishda esa doim): o'yinchi boshlanish joyiga qaytadi
       if (!this.tut) p.amulet = false;
       const s = this.world.spawns[Math.floor(this.R() * 4)];
@@ -773,9 +866,10 @@ export class Room {
     }
     p.alive = false;
     p.caught = true;
-    p.cage = this.pickCage(p);
+    // "Jimjitlik"da qafas yo'q — bitta jon
+    p.cage = this.hard && !this.hunt ? null : this.pickCage(p);
     p.rescueT = 0;
-    this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i, cx: p.cage.x, cz: p.cage.z });
+    this.broadcast({ t: 'ev', e: 'caught', id: p.id, name: p.name, m: m.i, cx: p.cage?.x, cz: p.cage?.z });
     this.checkEnd();
   }
 
@@ -866,7 +960,8 @@ export class Room {
     const seer = m.kind === 'seer';
     if (seer) this.seerLook(m, dt);
     const aggr = this.keysTaken + (this.doorOpen ? 1 : 0);
-    const canPatrol = this.patrolAll || aggr > m.i || (seer && this.time > 10);
+    if (m.kind === 'mimic') this.tickMimic(m, dt);
+    const canPatrol = this.patrolAll || aggr > m.i || ((seer || m.kind === 'mimic') && this.time > 12);
     let target = 0;
     switch (m.state) {
       case 'sleep':
@@ -1021,7 +1116,7 @@ export class Room {
     if (anyEscaped && this.level < C.LEVELS) {
       // kimdir eshikdan chiqdi -> keyingi bosqich (ushlanganlar ham qaytadi)
       this.state = 'between';
-      this.broadcast({ t: 'stage', done: this.level, next: this.level + 1, res });
+      this.broadcast({ t: 'stage', done: this.level, next: this.level + 1, res, secs, diff: this.diff, hard: this.hard });
       this.pending.push({ at: this.time + 4, next: this.level + 1 });
       return;
     }
@@ -1029,7 +1124,7 @@ export class Room {
     // natijani biroz kechiktirib yuboramiz (ushlanish animatsiyasi ko'rinsin)
     this.pending.push({
       at: this.time + (anyEscaped ? 3.2 : 2.6),
-      end: { t: 'end', res, secs, level: this.level, diff: this.diff, win: anyEscaped, final: anyEscaped && this.level >= C.LEVELS },
+      end: { t: 'end', res, secs, level: this.level, diff: this.diff, win: anyEscaped, final: anyEscaped && this.level >= C.LEVELS, hard: this.hard },
     });
   }
 
@@ -1073,6 +1168,7 @@ export class Room {
     if (this.state === 'play') {
       this.tickRescue(dt);
       this.tickEvents();
+      this.tickIce(dt);
     }
     const cr = [];
     for (let i = 0; i < this.crack.length; i++) if (this.crack[i] > 0.01) cr.push([i, r2(this.crack[i] / C.CRACK_TIME)]);

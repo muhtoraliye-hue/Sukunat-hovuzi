@@ -1,7 +1,8 @@
 // SUKUNAT — 3D sahna, o'yinchi fizikasi, monstrlar, effektlar, kamera
 import * as THREE from 'three';
-import { C, NOISE, WATER_NOISES, generateWorld, groundAt, collideXZ, isDryFloor, rowZ, inCabin, platformAt } from './world.js';
+import { C, NOISE, WATER_NOISES, ICE_Y, generateWorld, groundAt, collideXZ, isDryFloor, rowZ, inCabin, platformAt, iceIndex, iceIntact } from './world.js';
 import { tileTexture, waterNormalTexture, textTexture, boxUV, scaleUV } from './textures.js';
+import { tr } from './i18n.js';
 import { makePlayer, posePlayer, makeMonster, poseMonster, makeKey, makePile, makeStone, makeNameTag, makeSilverKey, makeBattery, makeAmulet, makeCabin, makeGate, makeCage } from './models.js';
 
 const T = 2.4; // bitta tekstura = 2.4 m (8 kafel)
@@ -18,7 +19,7 @@ export const SIGNALS = [
   { e: '🤫', t: 'Jim turing!' },
   { e: '🔑', t: 'Kalit shu yerda!' },
 ];
-const NOISE_LEVEL = { splash: 1, hop: 0.55, wade: 0.5, climb: 0.45, land: 0.3, run: 0.18, click: 0.08 };
+const NOISE_LEVEL = { splash: 1, hop: 0.55, wade: 0.5, climb: 0.45, land: 0.3, run: 0.18, click: 0.08, ice: 0.25, iceRun: 0.45 };
 const ACTIVE_MON = new Set([2, 3, 5, 7]); // ov, qidiruv, patrul, pistirma
 const HUNT_GRACE = 8; // monstr-o'yinchi shuncha soniya qimirlay olmaydi (odamlar tarqaladi)
 
@@ -77,6 +78,15 @@ const THEMES = {
     ceilMat: { base: '#4c5649', grout: '#2f362d', n: 6, dirt: 1, seed: 53 },
     water: 0x4d5a3a, waterOp: 0.9,
     lampX: [0], lampStep: 10, lampSize: [1.4, 0.08, 0.3], lampDrop: 0.1,
+  },
+  muz: {
+    wall: { base: '#aebfc8', grout: '#718793', n: 6, vary: 0.1, dirt: 0.55, seed: 61 },
+    floor: { base: '#8a9ea8', grout: '#5a6e78', vary: 0.08, seed: 63, dirt: 0.45 },
+    pool: { base: '#22343d', grout: '#16232a', n: 4, seed: 65, dirt: 0.9 },
+    plat: { base: '#d3e0e5', grout: '#97adb6', seed: 67, dirt: 0.3 },
+    crack: { base: '#bccdd4', grout: '#7a929c', seed: 69, cracks: 9, dirt: 0.8 },
+    water: 0x10222b, waterOp: 0.94,
+    lampX: [-14, 0, 14], lampStep: 11, lampSize: [1.6, 0.06, 0.45], lampDrop: 0.04,
   },
 };
 
@@ -141,6 +151,7 @@ export class Game {
     this.monId = start.mon || null;
     this.isMon = this.mode === 'hunt' && this.monId === myId;
     this.tut = !!start.tut;
+    this.hard = !!start.hard; // "Jimjitlik": bitta jon, HUD yo'q, fonarik kuchsiz
     this.world = generateWorld(start.seed, this.level);
     const self = start.players.find((p) => p.id === myId);
     this.cls = self?.cls || 'medic';
@@ -180,6 +191,14 @@ export class Game {
     this.sigTex = [];
     this.sigAt = -9;
     this.pending = new Map();
+    this.keysDone = false;
+    this.codeT = 0;
+    this.rattleT = 2;
+    this.whisperT = 30 + Math.random() * 30;
+    this.ghost = null;
+    this.watcher = null;
+    this.watchT = 25 + Math.random() * 25;
+    this.scared = false;
     this.buildScene();
     this.players = new Map();
     for (const p of start.players) this.addPlayer(p);
@@ -219,6 +238,8 @@ export class Game {
     hud.setHidden?.(false);
     hud.setEdge?.(false);
     hud.setTalk?.(false);
+    hud.setCode?.(this.codeLock ? [null, null, null, null] : null);
+    hud.setKeypad?.(false);
     this.refreshPlayers();
     this.onResize = () => this.resize();
     addEventListener('resize', this.onResize);
@@ -388,6 +409,9 @@ export class Game {
     this.water.renderOrder = 2;
     this.waterMesh = this.water;
     this.waterBaseY = C.WATER_Y;
+    if (W.ice) this.buildIce();
+    this.codeLock = !!W.code && this.mode === 'coop' && !this.tut;
+    if (this.codeLock) this.buildCode();
 
     // Kalitlar va toshlar
     this.keyObjs = W.keys.map((k) => {
@@ -465,7 +489,7 @@ export class Game {
     door.add(this.doorLamp);
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(2.6, 0.65),
-      new THREE.MeshBasicMaterial({ map: textTexture('CHIQISH', { font: 'bold 92px system-ui, sans-serif', color: '#ff4a3a', bg: '#141210', stroke: null }), fog: false })
+      new THREE.MeshBasicMaterial({ map: textTexture(tr('CHIQISH'), { font: 'bold 92px system-ui, sans-serif', color: '#ff4a3a', bg: '#141210', stroke: null }), fog: false })
     );
     sign.position.set(0, Math.min(4.95, W.ceil - 0.4), 0.05);
     door.add(sign);
@@ -492,18 +516,18 @@ export class Game {
       new THREE.PlaneGeometry(w, h),
       new THREE.MeshStandardMaterial({ map: textTexture(text, opts), transparent: true, depthWrite: false, roughness: 0.9 })
     );
-    const warn = decal('SUVGA TEGMA', 4.8, 1.2, { font: 'bold 96px Impact, Haettenschweiler, system-ui', color: 'rgba(120,10,8,0.85)', stroke: null, drip: true });
+    const warn = decal(tr('SUVGA TEGMA'), 4.8, 1.2, { font: 'bold 96px Impact, Haettenschweiler, system-ui', color: 'rgba(120,10,8,0.85)', stroke: null, drip: true });
     warn.rotation.x = -Math.PI / 2;
     warn.position.set(0, 0.012, C.START_EDGE + 1.8);
     s.add(warn);
     const decalY = Math.min(7, CEIL - 1.3);
-    const hear = decal('ULAR ESHITADI', 7, 1.75, { font: 'bold 92px Impact, Haettenschweiler, system-ui', color: 'rgba(110,8,6,0.9)', stroke: null, drip: true });
+    const hear = decal(tr('ULAR ESHITADI'), 7, 1.75, { font: 'bold 92px Impact, Haettenschweiler, system-ui', color: 'rgba(110,8,6,0.9)', stroke: null, drip: true });
     hear.rotation.y = -Math.PI / 2;
     hear.position.set(HX - 0.03, decalY, W.lair.z);
     s.add(hear);
     const words = ['QAYTIB KETING', 'U SIZNI ESHITYAPTI', 'YUGURMANG', 'SUV ULARNIKI', 'HECH KIM CHIQMAGAN', 'NAFAS OLMANG', 'ORQANGGA QARAMA', 'BU YERDAN YO\'L YO\'Q'];
     for (let i = 0; i < Math.min(words.length, Math.max(0, L - 2)); i++) {
-      const d = decal(words[i], 6, 1.5, { font: 'bold 88px Impact, Haettenschweiler, system-ui', color: 'rgba(105,8,6,0.88)', stroke: null, drip: true });
+      const d = decal(tr(words[i]), 6, 1.5, { font: 'bold 88px Impact, Haettenschweiler, system-ui', color: 'rgba(105,8,6,0.88)', stroke: null, drip: true });
       const left = i % 2 === 0;
       d.rotation.y = left ? Math.PI / 2 : -Math.PI / 2;
       d.position.set(left ? -HX + 0.03 : HX - 0.03, decalY, 30 - i * 13);
@@ -578,20 +602,84 @@ export class Game {
           add(postGeo, ribMat, sx * (HX - 0.2), 1, z);
         }
       }
+    } else if (W.map === 'muz') {
+      // shiftdan osilgan muz sumalaklari (ikki o'lcham)
+      const R = (i) => { const x = Math.sin(i * 127.1 + W.seed * 0.013) * 43758.5453; return x - Math.floor(x); };
+      const iceM = new THREE.MeshStandardMaterial({ color: 0xbfe2ee, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 });
+      for (const [r, h, n] of [[0.16, 1.1, 70], [0.1, 0.6, 110]]) {
+        const g = new THREE.ConeGeometry(r, h, 6);
+        g.rotateX(Math.PI);
+        const im = new THREE.InstancedMesh(g, iceM, n);
+        for (let i = 0; i < n; i++) {
+          const x = -HX + 0.6 + R(i * 3 + h) * (2 * HX - 1.2), z = C.Z_END + 2 + R(i * 7 + r) * (len - 4);
+          im.setMatrixAt(i, mtx.makeTranslation(x, CEIL - h / 2, z));
+        }
+        s.add(im);
+      }
     }
+  }
+
+  // Muz plitalari: butunlari va yupqa (yoriq) lari alohida; singanlari yashiriladi
+  buildIce() {
+    const I = this.world.ice, s = this.scene;
+    const N = I.nx * I.nz;
+    const geo = new THREE.BoxGeometry(I.cs - 0.03, 0.12, I.cs - 0.03);
+    const solid = new THREE.MeshStandardMaterial({ map: tileTexture({ base: '#9fcadb', grout: '#e2f5fb', n: 1, vary: 0.08, seed: 71, dirt: 0.12 }), roughness: 0.1, metalness: 0.08, transparent: true, opacity: 0.8 });
+    const thin = new THREE.MeshStandardMaterial({ map: tileTexture({ base: '#6f9dae', grout: '#d2eef6', n: 1, cracks: 9, seed: 73, dirt: 0.05 }), roughness: 0.2, transparent: true, opacity: 0.62 });
+    let nWeak = 0;
+    for (let i = 0; i < N; i++) nWeak += I.weak[i];
+    this.iceMesh = [new THREE.InstancedMesh(geo, solid, Math.max(1, N - nWeak)), new THREE.InstancedMesh(geo, thin, Math.max(1, nWeak))];
+    this.iceSlot = new Int32Array(N);
+    this.iceMtx = new THREE.Matrix4();
+    const cnt = [0, 0];
+    for (let i = 0; i < N; i++) {
+      const w = I.weak[i];
+      this.iceSlot[i] = cnt[w]++;
+      const x = I.x0 + ((i % I.nx) + 0.5) * I.cs, z = I.z0 + (Math.floor(i / I.nx) + 0.5) * I.cs;
+      this.iceMesh[w].setMatrixAt(this.iceSlot[i], this.iceMtx.makeTranslation(x, ICE_Y - 0.06, z));
+    }
+    for (const m of this.iceMesh) {
+      m.renderOrder = 3;
+      s.add(m);
+    }
+    for (const i of this.world.iceBroken) this.hideIce(i);
+  }
+
+  hideIce(i) {
+    if (!this.iceMesh) return;
+    const m = this.iceMesh[this.world.ice.weak[i]];
+    m.setMatrixAt(this.iceSlot[i], this.iceMtx.makeTranslation(0, -80, 0));
+    m.instanceMatrix.needsUpdate = true;
+  }
+
+  // Devordagi kod raqamlari: faqat fonarik tushganda ko'rinadi
+  buildCode() {
+    const code = this.world.code;
+    this.codeFound = [false, false, false, false];
+    this.codeDecals = code.spots.map((sp) => {
+      const d = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.4, 1.2),
+        new THREE.MeshStandardMaterial({ map: textTexture(`#${sp.i + 1} = ${code.digits[sp.i]}`, { font: 'bold 92px Impact, Haettenschweiler, system-ui', color: 'rgba(150,12,8,0.92)', stroke: null, drip: true, w: 512, h: 256 }), transparent: true, depthWrite: false, roughness: 0.9 })
+      );
+      d.rotation.y = sp.side < 0 ? Math.PI / 2 : -Math.PI / 2;
+      d.position.set(sp.x, 1.9, sp.z);
+      this.scene.add(d);
+      return d;
+    });
   }
 
   resize() {
     const w = innerWidth, h = innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.fov = w < h ? 80 : 70;
+    this.baseFov = w < h ? 80 : 70;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
   }
 
   addPlayer(p) {
     const model = makePlayer(p.color, p.hat);
-    if (p.id !== this.myId) model.add(makeNameTag(p.name, p.color));
+    if (p.id !== this.myId && !this.hard) model.add(makeNameTag(p.name, p.color));
     model.position.set(p.x, 0, p.z);
     this.scene.add(model);
     const pl = {
@@ -805,12 +893,17 @@ export class Game {
           me.alive = false;
           me.dead = { t: 0, m: e.m };
           me.climb = null;
-          this.sfx.caught();
+          // QO'RQITISH: kamera monstr yuziga otiladi, ekran qizil-qora chaqnaydi
+          this.sfx.scareHit ? this.sfx.scareHit(1) : this.sfx.caught();
           this.haptic('error');
-          this.hud.flash('red');
+          setTimeout(() => this.running && this.haptic('heavy'), 120);
+          setTimeout(() => this.running && this.haptic('heavy'), 260);
+          this.hud.scare ? this.hud.scare() : this.hud.flash('red');
+          this.hideCodeUi();
           const friends = [...this.players.values()].some((p) => p.id !== this.myId && p.st === 0);
           const monName = this.mode === 'hunt' ? this.players.get(this.monId)?.name : null;
-          this.hud.banner('USHLANDINGIZ', friends ? "Siz qafasdasiz. Do'stlaringiz qafasga yetib kelsa — qutqaradi!" : monName ? `${monName} sizni topdi...` : "Ular ko'r edi... lekin siz shovqin qildingiz", 'dead');
+          const sub = this.hard ? "Jimjitlikda ikkinchi imkoniyat yo'q..." : friends ? "Siz qafasdasiz. Do'stlaringiz qafasga yetib kelsa — qutqaradi!" : monName ? `${monName} sizni topdi...` : "Ular ko'r edi... lekin siz shovqin qildingiz";
+          setTimeout(() => this.running && me.dead && this.hud.banner('USHLANDINGIZ', sub, 'dead'), 850);
           this.hud.setClimb(false);
           this.shake = 1.3;
         } else if (pl) {
@@ -1073,6 +1166,53 @@ export class Game {
         this.sfx.thud(clamp(0.9 - this.dist(e.x, e.z) / 60, 0.15, 0.8), this.pan(e.x, e.z));
         break;
       }
+      case 'icebreak': {
+        const I = this.world.ice;
+        if (!I || this.world.iceBroken.has(e.i)) break;
+        this.world.iceBroken.add(e.i);
+        this.hideIce(e.i);
+        const cx = I.x0 + ((e.i % I.nx) + 0.5) * I.cs, cz = I.z0 + (Math.floor(e.i / I.nx) + 0.5) * I.cs;
+        const d = this.dist(cx, cz);
+        this.sfx.iceCrack?.(clamp(1.1 - d / 40, 0.1, 1), this.pan(cx, cz));
+        this.splashParticles(cx, cz, 34, 3.8);
+        this.ripple(cx, cz, 2.2, 1.5);
+        if (d < 9) { this.shake = Math.max(this.shake, 0.4); this.haptic('heavy'); }
+        if (d < 3 && me.alive) this.hud.toast('🧊 MUZ SINDI!', 'danger');
+        break;
+      }
+      case 'digit': {
+        if (!this.codeFound) break;
+        this.codeFound[e.i] = true;
+        this.hud.setCode?.(this.codeDigits());
+        this.sfx.beep?.(true);
+        this.hud.toast(e.id === this.myId ? `🔢 Raqam topdingiz: #${e.i + 1} = ${e.d}` : `🔢 ${e.name} raqam topdi: #${e.i + 1} = ${e.d}`, 'good');
+        if (e.id === this.myId) { this.haptic('success'); this.pending.delete('dg' + e.i); }
+        if (this.codeFound.every(Boolean) && !this.tut) this.ach('code');
+        break;
+      }
+      case 'locked':
+        this.keysDone = true;
+        this.sfx.buzz?.(0.3);
+        this.haptic('warning');
+        this.hud.banner('🔒 KODLI QULF', "Eshik kod bilan qulflangan! Devorlardagi 4 ta raqamni fonarik bilan toping", 'dead');
+        setTimeout(() => this.running && this.hud.banner(null), 3400);
+        break;
+      case 'codeok': {
+        this.sfx.beep?.(true);
+        this.hideCodeUi();
+        this.hud.toast(e.id === this.myId ? "✅ Kod to'g'ri!" : `✅ ${e.name} kodni to'g'ri terdi!`, 'good');
+        break;
+      }
+      case 'codebad': {
+        this.sfx.beep?.(false);
+        this.shake = Math.max(this.shake, 0.25);
+        if (e.id === this.myId) { this.hud.keypadBad?.(); this.haptic('error'); }
+        this.hud.toast(e.id === this.myId ? "❌ Kod noto'g'ri! Qulf chinqirdi — ular eshitdi..." : `❌ ${e.name}: kod noto'g'ri! Qulf chinqirdi — ular eshitdi...`, 'danger');
+        break;
+      }
+      case 'mimic':
+        this.onMimic(e);
+        break;
       case 'left': {
         this.removeCage(e.id);
         const pl = this.players.get(e.id);
@@ -1120,6 +1260,14 @@ export class Game {
       if (taken) { this.xTaken[i] = true; if (this.xObjs[i]) this.xObjs[i].visible = false; }
     });
     if (m.secret) this.openSecret(true);
+    if (Array.isArray(m.ice) && this.world.ice) {
+      for (const i of m.ice) if (!this.world.iceBroken.has(i)) { this.world.iceBroken.add(i); this.hideIce(i); }
+    }
+    if (Array.isArray(m.code) && this.codeFound) {
+      m.code.forEach((f, i) => { if (f) this.codeFound[i] = true; });
+      this.hud.setCode?.(this.codeDigits());
+    }
+    if (m.keysDone) this.keysDone = true;
     if ('silver' in m) {
       this.silverOwner = m.silver || null;
       this.silverObj.visible = !this.silverOwner && !this.secretOpen;
@@ -1347,6 +1495,146 @@ export class Game {
     this.hud.toast(`🎙 ${m.name} gapiryapti...`, '');
   }
 
+  // TAQLIDCHI: do'stingiz ovozini qorong'idan qo'yadi (ratsiya chirsillashisiz, bir tomondan keladi!)
+  onMimic(e) {
+    const mo = this.monsters[e.m];
+    if (!mo || this.isMon) return;
+    const d = this.dist(mo.x, mo.z), pan = this.pan(mo.x, mo.z);
+    const vol = clamp(1.2 - d / 40, 0.15, 1);
+    if (e.data) {
+      if (this.voice?.hear === false) return;
+      this.voice?.play(e.data, vol, pan, e.r || 22050, { pitch: 0.93, noRadio: true });
+      this.hud.toast(`🎙 ${e.name} gapiryapti...`, '');
+      return;
+    }
+    switch (e.k) {
+      case 'chime':
+        this.sfx.chime();
+        break;
+      case 'splash':
+        this.sfx.splash(vol, pan, true);
+        this.ripple(mo.x, mo.z, 2, 1.4);
+        break;
+      case 'steps':
+        for (let i = 0; i < 5; i++) setTimeout(() => this.running && this.sfx.step(0.06 + vol * 0.16), i * 330);
+        break;
+      default:
+        // soxta ratsiya: chirsillash, keyin shivirlash
+        this.sfx.radio(0.18);
+        setTimeout(() => this.running && this.sfx.whisper?.(0.2 + vol * 0.25, pan), 180);
+        setTimeout(() => this.running && this.sfx.radio(0.14), 1300);
+        this.hud.toast(`🎙 ${e.name} gapiryapti...`, '');
+    }
+  }
+
+  codeDigits() {
+    return this.codeFound ? this.codeFound.map((f, i) => (f ? this.world.code.digits[i] : null)) : null;
+  }
+
+  hideCodeUi() {
+    if (this.keypadOn) {
+      this.keypadOn = false;
+      this.hud.setKeypad?.(false);
+    }
+  }
+
+  // Kod: fonarik nuri devordagi raqamga tushsa topiladi; eshik oldida klaviatura chiqadi
+  updateCode(dt) {
+    if (!this.codeLock) return;
+    const me = this.me;
+    if (me.alive && me.light && me.bat > 0) {
+      const cam = this.camera;
+      const dir = new THREE.Vector3();
+      cam.getWorldDirection(dir);
+      this.world.code.spots.forEach((sp, i) => {
+        if (this.codeFound[i]) return;
+        const dx = sp.x - cam.position.x, dy = 1.9 - cam.position.y, dz = sp.z - cam.position.z;
+        const l = Math.hypot(dx, dy, dz);
+        if (l > 11 || l < 0.5) return;
+        // nur ichida (~22°) bo'lsa
+        if ((dx * dir.x + dy * dir.y + dz * dir.z) / l < 0.92) return;
+        if ((this.pending.get('dg' + i) || -9) > this.time - 1.2) return;
+        this.pending.set('dg' + i, this.time);
+        this.conn.send({ t: 'digit', i });
+      });
+    }
+    const near = me.alive && this.keysDone && !this.doorOpen && me.z <= C.EXIT_EDGE + 1 && me.x <= this.world.hx;
+    if (near !== !!this.keypadOn) {
+      this.keypadOn = near;
+      this.hud.setKeypad?.(near, this.codeDigits());
+      if (near) this.haptic('light');
+    }
+  }
+
+  // ================= QO'RQUV =================
+  // Shivirlashlar, chiroq miltillaganda ko'rinadigan sharpa, uzoqdan qarab turgan "kuzatuvchi"
+  updateFear(dt) {
+    const me = this.me;
+    if (this.isMon || this.tut || !me.alive) {
+      if (this.phantom) this.phantom.visible = false;
+      return;
+    }
+    if (this.level >= 2) {
+      this.whisperT -= dt;
+      if (this.whisperT <= 0) {
+        this.whisperT = 40 + Math.random() * 40;
+        this.sfx.whisper?.(0.16 + Math.random() * 0.14, (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.35));
+      }
+    }
+    const ph = this.phantomState;
+    if (ph) {
+      ph.t += dt;
+      const u = this.phantom.userData;
+      poseMonster(this.phantom, this.time, 0, 0, ph.pose);
+      if (u.eyeMat) {
+        u.eyeMat.opacity = 1;
+        u.eyeGlowMat.opacity = 1;
+      }
+      let end = ph.t > ph.life;
+      if (ph.kind === 'ghost') {
+        // faqat chiroq yonganda ko'rinadi
+        this.phantom.visible = this.flickerT > 0 && this.hemi.intensity > this.hemiBase * 1.5;
+        if (!(this.flickerT > 0)) end = true;
+      } else {
+        const d = Math.hypot(ph.x - me.x, ph.z - me.z);
+        this.phantom.visible = true;
+        if (d < 10) end = true;
+      }
+      if (end) {
+        this.phantom.visible = false;
+        if (ph.kind === 'watcher') {
+          this.sfx.whisper?.(0.35, this.pan(ph.x, ph.z));
+          this.sfx.boneCrack?.(0.25, this.pan(ph.x, ph.z));
+        }
+        this.phantomState = null;
+      }
+      return;
+    }
+    if (this.level < 3 || !me.light || me.bat <= 0) return;
+    this.watchT -= dt;
+    if (this.watchT <= 0) {
+      this.watchT = 35 + Math.random() * 35;
+      const far = Math.min(22, (this.scene.fog?.far || 26) - 3);
+      if (this.spawnPhantom('watcher', far, 1, 3.5 + Math.random() * 1.5)) this.sfx.boneCrack?.(0.12, 0);
+    }
+  }
+
+  spawnPhantom(kind, dist, pose, life) {
+    const me = this.me, W = this.world;
+    const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw);
+    const x = clamp(me.x + fx * dist, -W.hx + 1.5, W.hx - 1.5), z = clamp(me.z + fz * dist, C.EXIT_EDGE + 1, C.START_EDGE - 1);
+    if (Math.hypot(x - me.x, z - me.z) < dist * 0.6) return false;
+    if (!this.phantom) {
+      this.phantom = makeMonster('blind');
+      this.scene.add(this.phantom);
+    }
+    this.phantom.position.set(x, groundAt(W, x, z, this.collapsed), z);
+    this.phantom.rotation.y = Math.atan2(me.x - x, me.z - z);
+    this.phantom.visible = kind !== 'ghost';
+    this.phantomState = { kind, t: 0, life, pose, x, z };
+    return true;
+  }
+
   // ================= FONARIK =================
   updateFlash(dt) {
     const me = this.me, f = this.flash, cam = this.camera, inp = this.input;
@@ -1371,8 +1659,8 @@ export class Game {
     const elec = this.cls === 'elec';
     const black = this.blackoutFactor();
     if (!me.alive) {
-      // tomoshabin: kamera bilan birga doim yonadi
-      f.intensity = FLASH_I * 0.9 * Math.max(0.35, black);
+      // tomoshabin: kamera bilan birga doim yonadi (qo'rqitishda — miltillab, yuzni xira yoritadi)
+      f.intensity = me.dead && me.dead.t < 0.95 ? (Math.random() < 0.3 ? 0.3 : 2.4) : FLASH_I * 0.9 * Math.max(0.35, black);
       f.position.copy(cam.position);
       f.target.position.copy(cam.position).addScaledVector(d, 10);
       this.myBeam.visible = false;
@@ -1381,7 +1669,7 @@ export class Game {
     }
     let on = me.light && me.bat > 0;
     if (on) {
-      me.bat = Math.max(0, me.bat - dt * (0.55 + this.level * 0.03) * (elec ? 0.5 : 1));
+      me.bat = Math.max(0, me.bat - dt * (0.55 + this.level * 0.03) * (elec ? 0.5 : 1) * (this.hard ? 1.4 : 1));
       if (me.bat <= 0) {
         me.light = on = false;
         this.sfx.flashClick?.();
@@ -1398,7 +1686,7 @@ export class Game {
         k *= 0.12;
       }
     }
-    f.intensity = on ? FLASH_I * k * (elec ? 1.25 : 1) * black : 0;
+    f.intensity = on ? FLASH_I * k * (elec ? 1.25 : 1) * black * (this.hard ? 0.62 : 1) : 0;
     f.distance = elec ? 40 : 32;
     const right = new THREE.Vector3(Math.cos(me.yaw), 0, -Math.sin(me.yaw));
     const fp = this.camMode === 'fp' || me.hidden;
@@ -1484,10 +1772,25 @@ export class Game {
   findClimb() {
     const me = this.me;
     let best = null, bd = C.PLAYER_R + 0.6;
-    const consider = (cx, cz, nx, nz) => {
+    const consider = (cx, cz, nx, nz, ty = 0) => {
       const d = Math.hypot(me.x - cx, me.z - cz);
-      if (d < bd) { bd = d; best = { x: cx + nx * 0.5, z: cz + nz * 0.5 }; }
+      if (d < bd) { bd = d; best = { x: cx + nx * 0.5, z: cz + nz * 0.5, ty }; }
     };
+    // muz teshigi: yonidagi butun muz plitasiga chiqish
+    const I = this.world.ice;
+    const hi = I ? iceIndex(this.world, me.x, me.z) : -1;
+    if (hi >= 0 && this.world.iceBroken.has(hi)) {
+      const ix = hi % I.nx, iz = Math.floor(hi / I.nx);
+      const x0 = I.x0 + ix * I.cs, z0 = I.z0 + iz * I.cs;
+      for (const [ddx, ddz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const jx = ix + ddx, jz = iz + ddz;
+        if (jx < 0 || jz < 0 || jx >= I.nx || jz >= I.nz || this.world.iceBroken.has(jz * I.nx + jx)) continue;
+        const ex = ddx ? x0 + (ddx > 0 ? I.cs : 0) : clamp(me.x, x0 + 0.3, x0 + I.cs - 0.3);
+        const ez = ddz ? z0 + (ddz > 0 ? I.cs : 0) : clamp(me.z, z0 + 0.3, z0 + I.cs - 0.3);
+        if (ex > this.world.hx - 0.3) continue;
+        consider(ex, ez, ddx, ddz, ICE_Y);
+      }
+    }
     this.world.platforms.forEach((p, i) => {
       if (this.collapsed[i]) return;
       const cx = clamp(me.x, p.x - p.w / 2, p.x + p.w / 2), cz = clamp(me.z, p.z - p.d / 2, p.z + p.d / 2);
@@ -1534,7 +1837,9 @@ export class Game {
       else if (inp.walk || mag < 0.62) speed = C.WALK * Math.min(1, mag / 0.62);
       else speed = C.RUN;
     }
-    const k = Math.min(1, (onGround ? (inWater ? 10 : 26) : 3.5) * dt);
+    const onIce = !!W.ice && onGround && g0 === ICE_Y;
+    // muz sirpanchiq: tezlik sekin o'zgaradi
+    const k = Math.min(1, (onGround ? (inWater ? 10 : onIce ? 2.4 : 26) : 3.5) * dt);
     me.vx += (dx * speed - me.vx) * k;
     me.vz += (dz * speed - me.vz) * k;
 
@@ -1561,7 +1866,16 @@ export class Game {
     me.vy -= C.GRAVITY * dt;
 
     const ex = me.x + me.vx * dt, ez = me.z + me.vz * dt;
-    const [nx, nz] = collideXZ(W, ex, ez, C.PLAYER_R, this.collapsed, me.y < -0.05, me.y >= -0.05);
+    // muz ustida platforma/pol chetiga o'zi chiqib oladi (0.3 m)
+    let [nx, nz] = collideXZ(W, ex, ez, C.PLAYER_R, this.collapsed, me.y < (W.ice ? ICE_Y - 0.1 : -0.05), me.y >= -0.05);
+    if (W.ice && me.y < ICE_Y - 0.1) {
+      // teshikdagi odam muz ostiga suzib kira olmaydi
+      const hi = iceIndex(W, me.x, me.z);
+      if (hi >= 0 && W.iceBroken.has(hi)) {
+        if (iceIntact(W, nx, me.z)) { nx = me.x; me.vx = 0; }
+        if (iceIntact(W, nx, nz)) { nz = me.z; me.vz = 0; }
+      }
+    }
     if (Math.abs(nx - ex) > 1e-4) me.vx *= 0.2;
     if (Math.abs(nz - ez) > 1e-4) me.vz *= 0.2;
     me.x = nx;
@@ -1575,6 +1889,10 @@ export class Game {
       if (!wasGrounded && g === 0) {
         if (me.vy < -7 && !isDryFloor(me.x, me.z)) { this.makeNoise('land'); this.sfx.land(0.45); }
         else this.sfx.step(0.15);
+      } else if (!wasGrounded && g === ICE_Y && W.ice) {
+        // muzga sakrab tushish — chirsillaydi
+        this.sfx.iceStep?.(me.vy < -5 ? 0.5 : 0.25);
+        if (me.vy < -4) { this.makeNoise('iceRun'); this.shake = Math.max(this.shake, 0.12); }
       }
       me.y = g;
       me.vy = 0;
@@ -1600,8 +1918,14 @@ export class Game {
       if (me.stepT <= 0) {
         me.stepT = 1.45;
         const loud = hs > 4.2;
-        this.sfx.step(loud ? 0.2 : 0.06);
-        if (loud && !isDryFloor(me.x, me.z) && me.runT <= 0) { me.runT = 0.5; this.makeNoise('run'); }
+        if (W.ice && Math.abs(me.y - ICE_Y) < 0.03) {
+          // muz chirsillaydi: sekin (yarim tezlikda) yursangiz — jim
+          this.sfx.iceStep?.(loud ? 0.32 : hs > 1.6 ? 0.16 : 0.05);
+          if (hs > 1.6 && me.runT <= 0) { me.runT = loud ? 0.45 : 0.8; this.makeNoise(loud ? 'iceRun' : 'ice'); }
+        } else {
+          this.sfx.step(loud ? 0.2 : 0.06);
+          if (loud && !isDryFloor(me.x, me.z) && me.runT <= 0) { me.runT = 0.5; this.makeNoise('run'); }
+        }
       }
     }
     if (hs > 0.3) me.bodyYaw = lerpAng(me.bodyYaw, Math.atan2(me.vx, me.vz), Math.min(1, dt * 12));
@@ -1639,7 +1963,7 @@ export class Game {
 
   startClimb(t) {
     const me = this.me;
-    me.climb = { t: 0, sx: me.x, sy: me.y, sz: me.z, tx: t.x, tz: t.z };
+    me.climb = { t: 0, sx: me.x, sy: me.y, sz: me.z, tx: t.x, tz: t.z, ty: t.ty || 0 };
     me.vx = me.vy = me.vz = 0;
     me.bodyYaw = Math.atan2(t.x - me.x, t.z - me.z);
     this.makeNoise('climb');
@@ -1654,7 +1978,7 @@ export class Game {
     const t = Math.min(1, c.t);
     const up = Math.min(1, t / 0.6);
     const e = 1 - (1 - up) * (1 - up);
-    me.y = c.sy + (0.02 - c.sy) * e + Math.sin(t * Math.PI) * 0.2;
+    me.y = c.sy + (c.ty + 0.02 - c.sy) * e + Math.sin(t * Math.PI) * 0.2;
     const h = Math.max(0, (t - 0.35) / 0.65);
     const s = h * h * (3 - 2 * h);
     me.x = c.sx + (c.tx - c.sx) * s;
@@ -1662,7 +1986,7 @@ export class Game {
     me.anim = 5;
     me.hs = 1;
     if (c.t >= 1) {
-      me.y = 0;
+      me.y = c.ty;
       me.climb = null;
       me.grounded = true;
       me.vy = 0;
@@ -1859,6 +2183,8 @@ export class Game {
     this.updatePlayers(now, dt);
     this.updateMonsters(now, dt);
     this.updateWorld(dt);
+    this.updateFear(dt);
+    this.updateCode(dt);
     this.updateEffects(dt);
     this.updateDanger(dt);
     this.updateCamera(dt);
@@ -1931,9 +2257,12 @@ export class Game {
         mo.x = s.x; mo.z = s.z; mo.ry = s.ry; mo.s = s.s; mo.spd = s.spd;
       }
       mo.phase += dt * (mo.spd * 1.35 + 0.15);
-      mo.model.position.set(mo.x, C.POOL_Y, mo.z);
+      const onIce = this.world.ice && iceIntact(this.world, mo.x, mo.z);
+      mo.y = onIce ? ICE_Y : C.POOL_Y;
+      mo.model.position.set(mo.x, mo.y, mo.z);
       mo.model.rotation.y = mo.ry;
       poseMonster(mo.model, this.time, mo.phase, mo.spd, mo.s);
+      this.monsterSounds(mo, dt, onIce);
       // qizil ko'zlar: uxlasa yumuq, ovda yorqin, pistirmada zo'rg'a ko'rinadi
       const u = mo.model.userData;
       const want = mo.s === 0 ? 0.12 : mo.s === 1 || mo.s === 2 || mo.s === 6 ? 1 : mo.s === 7 ? 0.3 : 0.65;
@@ -1966,11 +2295,42 @@ export class Game {
         mo.rippleT -= dt * mo.spd;
         if (mo.rippleT <= 0) {
           mo.rippleT = 1.6;
-          this.ripple(mo.x + Math.sin(mo.ry) * 0.6, mo.z + Math.cos(mo.ry) * 0.6, 1.4, 1.1);
-          if (mo.spd > 8) this.splashParticles(mo.x, mo.z, 6, 2.5);
+          if (onIce) {
+            // muzda tirnoqlari g'ichirlaydi
+            const d = this.dist(mo.x, mo.z);
+            if (d < 30 && !(this.isMon && mo === this.monsters[0])) this.sfx.iceStep?.(clamp(0.5 - d / 60, 0.05, 0.45), this.pan(mo.x, mo.z));
+          } else {
+            this.ripple(mo.x + Math.sin(mo.ry) * 0.6, mo.z + Math.cos(mo.ry) * 0.6, 1.4, 1.1);
+            if (mo.spd > 8) this.splashParticles(mo.x, mo.z, 6, 2.5);
+          }
         }
       }
     }
+  }
+
+  // Qo'rqinchli tovushlar: ovda suyak shaqirlashi, qidiruvda hidlash, keskin burilganda suyak qarsillashi
+  monsterSounds(mo, dt, onIce) {
+    if (this.isMon && mo === this.monsters[0]) return;
+    const u = mo.model.userData;
+    const d = this.dist(mo.x, mo.z);
+    const pan = this.pan(mo.x, mo.z);
+    // keskin qaltirash (poseMonster tw.slot almashganda)
+    if (u.tw && u.tw.t > 0 && mo.twSlot !== u.tw.slot) {
+      mo.twSlot = u.tw.slot;
+      if (d < 22 && mo.s !== 0) this.sfx.boneCrack?.(clamp(0.55 - d / 40, 0.05, 0.5), pan);
+    }
+    mo.sndT = (mo.sndT ?? Math.random() * 2) - dt;
+    if (mo.sndT > 0) return;
+    if (mo.s === 2 && d < 38) {
+      mo.sndT = 0.9 + Math.random() * 0.6;
+      this.sfx.rattle?.(clamp(0.95 - d / 40, 0.1, 0.9), pan);
+    } else if (mo.s === 3 && d < 26) {
+      mo.sndT = 1.6 + Math.random() * 1.2;
+      this.sfx.sniff?.(clamp(0.7 - d / 36, 0.06, 0.6), pan);
+    } else if ((mo.s === 5 || mo.s === 4) && d < 20 && Math.random() < 0.35) {
+      mo.sndT = 3 + Math.random() * 3;
+      this.sfx.rattle?.(clamp(0.35 - d / 60, 0.04, 0.3), pan);
+    } else mo.sndT = 0.8;
   }
 
   updateWorld(dt) {
@@ -1999,7 +2359,16 @@ export class Game {
     }
     // o'lik chiroqlar: ba'zan bir lahzaga yonib, zalni ko'rsatib o'chadi (tok o'chganda — yo'q)
     const dark = t < this.blackoutUntil;
-    if (!dark && !(this.flickerT > 0) && Math.random() < dt * 0.07) this.flickerT = 0.1 + Math.random() * 0.3;
+    if (!dark && !(this.flickerT > 0) && Math.random() < dt * 0.07) {
+      this.flickerT = 0.1 + Math.random() * 0.3;
+      // ba'zan yorug' chaqnaganda oldinda MAXLUQ turgan bo'ladi... keyingi chaqnashda — yo'q
+      if (this.level >= 2 && !this.tut && !this.isMon && this.me.alive && !this.phantomState && Math.random() < 0.35) {
+        this.flickerT += 0.3;
+        if (this.spawnPhantom('ghost', 13 + Math.random() * 9, Math.random() < 0.5 ? 7 : 1, 3)) {
+          setTimeout(() => this.running && this.sfx.whisper?.(0.3, 0), 250);
+        }
+      }
+    }
     if (this.flickerT > 0) {
       this.flickerT -= dt;
       const on = Math.random() < 0.5;
@@ -2116,6 +2485,7 @@ export class Game {
   }
 
   ripple(x, z, size = 1, life = 1) {
+    if (this.world.ice && iceIntact(this.world, x, z)) return;
     const r = this.ripples[this.ripI++ % this.ripples.length];
     r.t = 0;
     r.life = life;
@@ -2186,11 +2556,27 @@ export class Game {
       }
     } else if (me.dead) {
       const mo = this.monsters[me.dead.m] || this.monsters[0];
-      const k = Math.min(1, me.dead.t * 3);
-      cam.position.set(me.x, me.y + 1.1 - me.dead.t * 0.25, me.z);
-      const tgt = new THREE.Vector3(mo.x, C.POOL_Y + 1.9, mo.z);
+      const t = me.dead.t;
+      const my = mo.y ?? C.POOL_Y;
+      const fx = Math.sin(mo.ry), fz = Math.cos(mo.ry);
+      if (t < 0.95) {
+        // JUMPSCARE: kamera bir zumda monstr yuziga otiladi va qaltiraydi
+        const e = 1 - Math.pow(1 - Math.min(1, t / 0.13), 3);
+        const hx = mo.x + fx * 1.0, hy = my + 1.3, hz = mo.z + fz * 1.0;
+        const sx = me.x, sy = me.y + 1.5, sz = me.z;
+        const tx = hx + fx * 0.72, ty = hy + 0.08, tz = hz + fz * 0.72;
+        const j = 0.09 * (1 - t / 0.95) + 0.02;
+        cam.position.set(sx + (tx - sx) * e + (Math.random() - 0.5) * j, sy + (ty - sy) * e + (Math.random() - 0.5) * j, sz + (tz - sz) * e + (Math.random() - 0.5) * j);
+        cam.lookAt(hx + (Math.random() - 0.5) * 0.05, hy - 0.02, hz);
+        this.setFov((this.baseFov || 72) - 24 * e + Math.sin(t * 60) * 2);
+        return;
+      }
+      this.setFov(this.baseFov || 72);
+      const k = Math.min(1, (t - 0.95) * 3);
+      cam.position.set(me.x, me.y + 1.1 - (t - 0.95) * 0.25, me.z);
+      const tgt = new THREE.Vector3(mo.x + fx * 0.8, my + 1.6, mo.z + fz * 0.8);
       const ahead = cam.position.clone().add(new THREE.Vector3(dx, dy, dz));
-      cam.lookAt(ahead.lerp(tgt, k));
+      cam.lookAt(ahead.lerp(tgt, 0.6 + k * 0.4));
     } else if (me.alive && (this.camMode === 'fp' || me.hidden)) {
       const bob = me.grounded ? Math.sin(me.phase * 2) * 0.03 * Math.min(1, me.hs / 4) : 0;
       cam.position.set(me.x, me.y + 1.6 + bob, me.z);
@@ -2209,6 +2595,7 @@ export class Game {
       cam.position.set(cx, cy, cz);
       cam.lookAt(tx + dx * 6, ty + dy * 6 - 0.2, tz + dz * 6);
     }
+    if (!me.dead && this.camera.fov !== this.baseFov && this.baseFov) this.setFov(this.baseFov);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
       const a = Math.min(this.shake, 1.2) * 0.12;
@@ -2217,8 +2604,16 @@ export class Game {
     }
   }
 
+  setFov(f) {
+    if (Math.abs(this.camera.fov - f) < 0.01) return;
+    this.camera.fov = f;
+    this.camera.updateProjectionMatrix();
+  }
+
   stop() {
     this.running = false;
+    this.hud.setKeypad?.(false);
+    this.hud.setCode?.(null);
     removeEventListener('resize', this.onResize);
     if (this.voice?.recording) this.voice.stop();
     this.hud.setTalk?.(false);
